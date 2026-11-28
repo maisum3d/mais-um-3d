@@ -26,3 +26,13 @@ test('impede taxas, impostos e margem que alcancem 100%',()=>{
   const input={...MAISUM3D_DEFAULT_PRICING_SETTINGS,quantity:1,printTime:'1',platformPercent:.4,taxPercent:.3,desiredProfitMargin:.3,filaments:[{color:'Azul',material:'PLA',gramsPerPiece:20,costPerKg:100}]};
   assert.throws(()=>calculatePricing(input),/menor que 100%/);
 });
+
+test('previsão destina R$ 0,50 por hora de impressão à manutenção e divide pelo lote',()=>{
+  const base={...MAISUM3D_DEFAULT_PRICING_SETTINGS,printTime:'3,72',filaments:[{color:'Preto',material:'PLA',gramsPerPiece:20,costPerKg:100}]};
+  const onePiece=calculatePricing({...base,quantity:1});
+  assert.equal(MAISUM3D_DEFAULT_PRICING_SETTINGS.maintenanceReservePerPrintHour,0.5);
+  assert.equal(onePiece.maintenanceProvisionPerPiece,1.86);
+  const twoPieces=calculatePricing({...base,quantity:2});
+  assert.equal(twoPieces.maintenanceProvision,1.86);
+  assert.equal(twoPieces.maintenanceProvisionPerPiece,0.93);
+});
