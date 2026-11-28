@@ -1,18 +1,11 @@
 {
-  "name": "Nexo — Finanças pessoais",
-  "short_name": "Nexo",
-  "description": "Gerenciador financeiro pessoal local e privado.",
+  "name": "MaisUm3D — Gestão de impressão 3D",
+  "short_name": "MaisUm3D",
+  "description": "Precificação, vendas, despesas e provisões para impressão 3D.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
-  "background_color": "#faf8ff",
-  "theme_color": "#5b21b6",
-  "icons": [
-    {
-      "src": "icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
-  ]
+  "background_color": "#F4F7FB",
+  "theme_color": "#17324D",
+  "icons": [{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
 }
