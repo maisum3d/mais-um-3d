@@ -51,7 +51,7 @@ export default function App() {
     setFilaments(f);setProducts(p);setSales(s);setExpenses(e);setProvisions(o);setLedger(l);setSettings({...defaultSettings,...(st?.value||{})});
   };
   useEffect(()=>{(async()=>{await refresh();setReady(true)})().catch(e=>setNotice(String(e)))},[]);
-  const saveSettings=async(next:any)=>{await db.settings.put({key:'pricing',value:next});setSettings(next);};
+  const saveSettings=async(next:any)=>{await db.settings.put({id:'pricing',key:'pricing',value:next});setSettings(next);};
   const updatePricing=(key:keyof PricingInput,value:any)=>setPricing(p=>({...p,[key]:value}));
   const calculate=()=>{try{const r=calculatePricing(pricing);setResult(r);setNotice('Cálculo atualizado.');}catch(e){setResult(null);setNotice(e instanceof Error?e.message:'Não foi possível calcular.')}};
   const saveQuote=async()=>{
