@@ -1,20 +1,15 @@
-
-name: Deploy Nexo to GitHub Pages
-
+name: Deploy MaisUm3D to GitHub Pages
 on:
   push:
     branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
   id-token: write
-
 concurrency:
   group: pages
   cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,10 +18,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Version service worker cache for this deployment
-        run: sed -i "s/__NEXO_BUILD_ID__/${GITHUB_SHA}/g" public/sw.js
       - run: npm install
-      - name: Run finance regression tests
+      - name: Run tests
         run: npm test
       - name: Build
         run: npm run build
@@ -35,7 +28,6 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
-
   deploy:
     environment:
       name: github-pages
