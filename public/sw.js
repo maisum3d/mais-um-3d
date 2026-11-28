@@ -1,10 +1,10 @@
-const CACHE_NAME = 'nexo-shell-__NEXO_BUILD_ID__';
+const CACHE_NAME = 'maisum3d-shell-__MAISUM3D_BUILD_ID__';
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
     const shellResponse = await fetch('./', { cache: 'no-store' });
-    if (!shellResponse.ok) throw new Error('Não foi possível carregar a versão atual do Nexo.');
+    if (!shellResponse.ok) throw new Error('Não foi possível carregar a versão atual do MaisUm3D.');
     const shellText = await shellResponse.clone().text();
     await cache.put('./', shellResponse);
     const assets = [...shellText.matchAll(/(?:src|href)="([^"]+\.(?:js|css|svg))"/g)].map((match) => match[1]);
@@ -16,15 +16,15 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    const hadOlderNexoCache = keys.some((key) => key.startsWith('nexo-') && key !== CACHE_NAME);
+    const hadOlderMaisUm3DCache = keys.some((key) => key.startsWith('maisum3d-') && key !== CACHE_NAME);
     await Promise.all(keys
-      .filter((key) => key.startsWith('nexo-') && key !== CACHE_NAME)
+      .filter((key) => key.startsWith('maisum3d-') && key !== CACHE_NAME)
       .map((key) => caches.delete(key)));
     await self.clients.claim();
 
-    // Older Nexo service workers kept serving the old index.html from cache.
+    // Older MaisUm3D service workers kept serving the old index.html from cache.
     // Reload already-open tabs once the replacement worker takes control.
-    if (hadOlderNexoCache) {
+    if (hadOlderMaisUm3DCache) {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       await Promise.all(windows.map(async (client) => {
         try { await client.navigate(client.url); } catch { /* A tab may have closed. */ }
