@@ -5,6 +5,8 @@ import { parsePrintTimeToHours, calculatePricing, MAISUM3D_DEFAULT_PRICING_SETTI
 test('converte HH:MM e horas/minutos para decimal',()=>{
   assert.ok(Math.abs(parsePrintTimeToHours('3:43')-3.7166666667)<1e-8);
   assert.ok(Math.abs(parsePrintTimeToHours('3h 43min')-3.7166666667)<1e-8);
+  assert.equal(parsePrintTimeToHours('3h45 min'),3.75);
+  assert.equal(parsePrintTimeToHours('3h 45 min'),3.75);
   assert.equal(parsePrintTimeToHours('3,72'),3.72);
 });
 test('usa todos os filamentos informados, inclusive a última cor',()=>{
