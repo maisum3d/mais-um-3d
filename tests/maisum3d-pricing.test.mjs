@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrintTimeToHours, calculatePricing, MAISUM3D_DEFAULT_PRICING_SETTINGS } from '../.tmp-tests/maisum3d/pricing-core.js';
+import { parsePrintTimeToHours, calculatePricing, MAISUM3D_DEFAULT_PRICING_SETTINGS } from '../.tmp-tests/pricing-core.js';
 
 test('converte HH:MM e horas/minutos para decimal',()=>{
   assert.ok(Math.abs(parsePrintTimeToHours('3:43')-3.7166666667)<1e-8);
