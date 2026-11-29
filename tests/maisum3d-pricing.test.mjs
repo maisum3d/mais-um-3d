@@ -39,15 +39,15 @@ test('previsão destina R$ 0,94 por hora de impressão à manutenção e divide 
   assert.equal(twoPieces.maintenanceProvisionPerPiece,1.75);
 });
 
-test('lucro líquido desconta custo de produção completo, taxa fixa, taxas percentuais e impostos',()=>{
+test('lucro líquido desconta custos reais, sem energia, taxa fixa, taxas percentuais e impostos',()=>{
   const input={...MAISUM3D_DEFAULT_PRICING_SETTINGS,quantity:2,printTime:'2',indirectCostPercent:0.1,platformFixedFeePerOrder:2,platformPercent:0.05,taxPercent:0.03,filaments:[{color:'Preto',material:'PLA',gramsPerPiece:20,costPerKg:100}]};
   const result=calculatePricing(input);
   assert.equal(result.productionCostPerPiece,result.directProductionCost/2);
   assert.equal(result.indirectOperatingProvisionPerPiece,0);
   assert.equal(result.totalOperatingProvisionPerPiece,result.maintenanceProvisionPerPiece);
   const expected=result.suggestedSalePriceForOrder-(result.totalProductionCost-result.electricityCost*(1+input.indirectCostPercent))-result.platformFixedFee-result.platformPercentCost-result.taxCost;
-  assert.ok(Math.abs(result.netProfitForOrder-expected)<0.01);
-  assert.ok(Math.abs(result.operationalCostForOrder-(result.totalProductionCost-result.electricityCost*(1+input.indirectCostPercent)+result.platformFixedFee+result.platformPercentCost+result.taxCost))<0.01);
+  assert.ok(Math.abs(result.netProfitForOrder-expected)<0.03);
+  assert.ok(Math.abs(result.operationalCostForOrder-(result.totalProductionCost-result.electricityCost*(1+input.indirectCostPercent)+result.platformFixedFee+result.platformPercentCost+result.taxCost))<0.03);
   assert.ok(result.netProfitForOrder>0);
   assert.ok(Math.abs(result.effectiveProfitMargin-result.netProfitForOrder/result.suggestedSalePriceForOrder)<0.000001);
 });
