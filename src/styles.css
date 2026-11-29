@@ -13,3 +13,5 @@
 .chart-legend i{width:9px;height:9px;border-radius:3px;display:inline-block}
 
 .month-group{padding-top:12px;margin-top:14px;border-top:1px solid var(--line)}.month-group:first-child{border-top:0;margin-top:0}.month-group h3{font-size:14px;color:var(--navy);margin:0}
+
+.month-navigation{display:flex;align-items:center;justify-content:center;gap:12px;margin:4px 0 16px}.month-navigation h2{margin:0;min-width:170px;text-align:center}.month-navigation button{min-width:38px;padding:9px 12px}.month-navigation button:disabled{opacity:.35;cursor:not-allowed}
