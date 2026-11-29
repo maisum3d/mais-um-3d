@@ -118,7 +118,7 @@ export default function App() {
     setEditingSaleId(null);setSaleForm({productId:'',date:today(),quantity:'1',unitPrice:'',paymentMode:'Pix',customer:'',status:'received',notes:''});await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisões geradas.');
   };
   const startEditSale=(s:Row)=>{setEditingSaleId(s.id);setSaleForm({productId:s.productId,date:s.date,quantity:String(s.quantity),unitPrice:String(s.unitPrice),paymentMode:s.paymentMode||'Pix',customer:s.customer||'',status:s.status||'received',notes:s.notes||''});setTab('sales')};
-  const deleteSale=async(s:Row)=>{if(!window.confirm('Excluir a venda, sua entrada e as provisões relacionadas?'))return;await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.delete(s.id);await db.ledger.where('linkedSaleId').equals(s.id).delete();await db.operatingProvisions.where('saleId').equals(s.id).delete()});await refresh();setNotice('Venda excluída.')};
+  const deleteSale=async(s:Row)=>{if(provisions.some(p=>p.saleId===s.id&&p.status==='used')){setNotice('Esta venda já possui provisões utilizadas. Não é possível excluí-la sem comprometer o histórico dessas despesas.');return}if(!window.confirm('Excluir a venda, sua entrada e as provisões relacionadas?'))return;await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.delete(s.id);await db.ledger.where('linkedSaleId').equals(s.id).delete();await db.operatingProvisions.where('saleId').equals(s.id).delete()});await refresh();setNotice('Venda excluída.')};
   const addExpense=async()=>{
     const amount=num(expenseForm.amount);if(!expenseForm.description.trim()||amount<=0){setNotice('Informe descrição e valor válidos.');return}
     const existing=editingExpenseId?await db.expenses.get(editingExpenseId):undefined;
@@ -130,8 +130,8 @@ export default function App() {
     });
     setEditingExpenseId(null);await refresh();setExpenseForm({description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:''});setNotice(existing?'Saída atualizada.':'Saída registrada.');
   };
-  const startEditExpense=(e:Row)=>{setEditingExpenseId(e.id);setExpenseForm({description:e.description,amount:moneyInput(e.amount),date:e.date,category:e.category||'Insumo',paymentMode:e.paymentMode||'Pix',status:e.status||'paid',notes:e.notes||''});setTab('expenses')};
-  const deleteExpense=async(e:Row)=>{if(!window.confirm('Excluir esta saída?'))return;await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.delete(e.id);await db.ledger.where('expenseId').equals(e.id).delete()});await refresh();setNotice('Saída excluída.')};
+  const startEditExpense=(e:Row)=>{if(e.provisionUse){setNotice('Esse lançamento é uma utilização de provisão. Edite-o pela aba Despesas operacionais para manter o saldo reservado correto.');setTab('provisions');return}setEditingExpenseId(e.id);setExpenseForm({description:e.description,amount:moneyInput(e.amount),date:e.date,category:e.category||'Insumo',paymentMode:e.paymentMode||'Pix',status:e.status||'paid',notes:e.notes||''});setTab('expenses')};
+  const deleteExpense=async(e:Row)=>{if(e.provisionUse){setNotice('Exclua essa utilização pela aba Despesas operacionais para devolver o valor à provisão.');setTab('provisions');return}if(!window.confirm('Excluir esta saída?'))return;await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.delete(e.id);await db.ledger.where('expenseId').equals(e.id).delete()});await refresh();setNotice('Saída excluída.')};
   const saveInstallmentPlan=async()=>{
     const total=num(installmentForm.totalAmount),count=Math.floor(num(installmentForm.count));
     if(!installmentForm.description.trim()){setNotice('Informe a descrição do parcelamento.');return}
