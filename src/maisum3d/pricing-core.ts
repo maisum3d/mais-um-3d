@@ -172,7 +172,7 @@ export function calculatePricing(input: PricingInput): PricingResult {
     suggestedSalePriceForOrder: roundMoney(suggestedSalePriceForOrder),
     platformPercentCost: roundMoney(platformPercentCost), taxCost: roundMoney(taxCost),
     netProfitForOrder: roundMoney(netProfitForOrder), operationalCostForOrder: roundMoney(operationalCostForOrder), netProfitPerPiece: roundMoney(netProfitForOrder / q),
-    effectiveProfitMargin: Number((suggestedSalePriceForOrder ? netProfitForOrder / suggestedSalePriceForOrder : 0).toFixed(6)),
+    effectiveProfitMargin: Number((suggestedSalePriceForOrder ? roundMoney(netProfitForOrder) / roundMoney(suggestedSalePriceForOrder) : 0).toFixed(6)),
     maintenanceProvisionPerPiece: roundMoney(maintenanceProvisionPerPiece),
     indirectOperatingProvisionPerPiece: roundMoney(indirectOperatingProvisionPerPiece),
     totalOperatingProvisionPerPiece: roundMoney(maintenanceProvisionPerPiece + indirectOperatingProvisionPerPiece),
