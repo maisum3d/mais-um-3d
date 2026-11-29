@@ -248,62 +248,114 @@ export default function App() {
   };
   const editMovement=(movement:Row)=>{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)startEditSale(sale)}else if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense)startEditExpense(expense)}else if(movement.type==='income'){setEditingLedgerId(movement.id);setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setMovementForm({type:'income',description:movement.description,amount:moneyInput(movement.amount),unitPrice:'',date:movement.date||today(),category:'Insumo',paymentMode:movement.paymentMode||'Pix',status:movement.status||'received',notes:movement.notes||'',productId:'',quantity:'1',customer:movement.customer||'',cardName:'',installmentCount:'1',firstDate:movement.date||today(),expenseClass:'Essencial'});setTab('movements');setMovementModalOpen(true)}};
   const deleteMovement=async(movement:Row)=>{try{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)await deleteSale(sale);return}if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense)await deleteExpense(expense);return}if(!window.confirm('Excluir esta receita?'))return;await db.ledger.delete(movement.id);await refresh();setNotice('Receita excluída.')}catch(error){setNotice(error instanceof Error?error.message:'Não foi possível excluir esta movimentação.')}};
-  const openNewMovement=()=>{setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'2',firstDate:today(),expenseClass:'Essencial'});setMovementModalOpen(true)};
+  const openNewMovement=()=>{setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:'',amount:'',unitPrice:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'2',firstDate:today(),expenseClass:'Essencial'});setMovementModalOpen(true)};
   const closeMovementModal=()=>{setMovementModalOpen(false);setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null)};
   const saveUnifiedMovement=async()=>{
-    const form=movementForm,amount=num(form.amount),description=form.description.trim();
-    if(!description){setNotice('Informe a descrição da movimentação.');return}
-    if(amount<=0){setNotice('Informe um valor maior que zero.');return}
-    if(form.type==='income'){
-      if(editingExpenseId||editingInstallmentPlanId){setNotice('Não é possível transformar uma despesa existente em receita. Cancele a edição e registre uma nova movimentação.');return}
-      if(form.productId){
-        const product=products.find(p=>p.id===form.productId),quantity=Math.floor(num(form.quantity));
-        if(!product||quantity<1){setNotice('Selecione um produto precificado e informe uma quantidade válida.');return}
-        if(editingLedgerId){setNotice('Uma receita manual não pode ser convertida em venda de produto durante a edição.');return}
-        const existing=editingSaleId?sales.find(x=>x.id===editingSaleId):undefined;
-        if(existing&&provisions.some(p=>p.saleId===existing.id&&p.status==='used')){setNotice('Esta venda possui provisões utilizadas e não pode ser editada.');return}
-        const id=existing?.id||uid(),unit=product.result,unitPrice=amount/quantity,quotedQuantity=Math.max(1,Number(product.input?.quantity)||1);
-        const directCostTotal=Number(unit.directProductionCost??((unit.totalProductionCost??unit.productionCostPerPiece*quotedQuantity)-(unit.indirectOperatingCost||0)));
-        const directCostPerPiece=directCostTotal/quotedQuantity;
-        const platformFee=Number(product.input?.platformFixedFeePerOrder||0);
-        const platformRate=Number(product.input?.platformPercent||0),taxRate=Number(product.input?.taxPercent||0);
-        const sale={id,productId:product.id,productName:product.name,date:form.date,quantity,unitPrice,total:amount,customer:form.customer,paymentMode:form.paymentMode,status:form.status,notes:form.notes,costPerPiece:directCostPerPiece,netProfitPerPiece:unitPrice-directCostPerPiece-platformFee/quantity-unitPrice*(platformRate+taxRate),maintenancePerPiece:Number(unit.maintenanceProvisionPerPiece||0),indirectPerPiece:0,quoteSnapshot:unit};
-        const oldIncome=ledger.find(x=>x.linkedSaleId===id);
-        const income={id:oldIncome?.id||uid(),type:'income',description:'Venda: '+product.name,date:form.date,amount,status:form.status,paymentMode:form.paymentMode,linkedSaleId:id};
-        const generated=[{id:uid(),saleId:id,kind:'Manutenção',amount:Number(unit.maintenanceProvisionPerPiece||0)*quantity,status:'reserved',date:form.date,description:'Provisão de manutenção da venda '+product.name}].filter(x=>x.amount>0);
-        await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.put(sale);await db.ledger.put(income);if(existing)await db.operatingProvisions.where('saleId').equals(id).delete();await db.operatingProvisions.bulkAdd(generated)});
-        await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisão de manutenção gerada.');closeMovementModal();return;
+    try{
+      const form=movementForm,quantity=Math.floor(num(form.quantity));
+      const description=form.description.trim();
+      const isProductSale=form.type==='income'&&Boolean(form.productId);
+      const amount=isProductSale?num(form.unitPrice)*quantity:num(form.amount);
+      if(!description){setNotice('Informe a descrição da movimentação.');return}
+      if(!Number.isFinite(amount)||amount<=0){setNotice('Informe um valor maior que zero.');return}
+      if(!form.date){setNotice('Informe uma data válida.');return}
+      if(form.type==='income'){
+        if(editingExpenseId||editingInstallmentPlanId){setNotice('Não é possível transformar uma despesa em receita durante a edição. Cancele e registre uma nova movimentação.');return}
+        if(isProductSale){
+          const product=products.find(p=>p.id===form.productId);
+          if(!product||quantity<1||num(form.unitPrice)<=0){setNotice('Selecione um produto e informe quantidade e preço por peça válidos.');return}
+          if(editingLedgerId){setNotice('Esta receita avulsa não pode ser convertida em venda de produto durante a edição.');return}
+          const existing=editingSaleId?sales.find(x=>x.id===editingSaleId):undefined;
+          if(editingSaleId&&!existing){setNotice('A venda que está sendo editada não foi encontrada. Atualize a página e tente novamente.');return}
+          const id=existing?.id||uid(),unit=product.result,unitPrice=num(form.unitPrice),total=unitPrice*quantity;
+          const quotedQuantity=Math.max(1,Number(product.input?.quantity)||1);
+          const directCostTotal=Number(unit.directProductionCost??((unit.totalProductionCost??unit.productionCostPerPiece*quotedQuantity)-(unit.indirectOperatingCost||0)));
+          const directCostPerPiece=directCostTotal/quotedQuantity;
+          const platformFee=Number(product.input?.platformFixedFeePerOrder||0);
+          const platformRate=Number(product.input?.platformPercent||0),taxRate=Number(product.input?.taxPercent||0);
+          const sale={id,productId:product.id,productName:product.name,date:form.date,quantity,unitPrice,total,customer:form.customer.trim(),paymentMode:form.paymentMode,status:form.status,notes:form.notes,costPerPiece:directCostPerPiece,netProfitPerPiece:unitPrice-directCostPerPiece-platformFee/quantity-unitPrice*(platformRate+taxRate),maintenancePerPiece:Number(unit.maintenanceProvisionPerPiece||0),indirectPerPiece:0,quoteSnapshot:unit};
+          const oldIncome=ledger.find(x=>x.linkedSaleId===id);
+          const income={id:oldIncome?.id||uid(),type:'income',description:'Venda: '+product.name,date:form.date,amount:total,status:form.status,paymentMode:form.paymentMode,customer:form.customer.trim(),linkedSaleId:id};
+          await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{
+            await db.productSales.put(sale);
+            await db.ledger.put(income);
+            await syncSaleMaintenanceProvision(id,product.name,form.date,Number(unit.maintenanceProvisionPerPiece||0)*quantity);
+          });
+          await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisão de manutenção gerada.');closeMovementModal();return;
+        }
+        if(editingSaleId){setNotice('A venda precisa continuar vinculada ao produto precificado.');return}
+        const old=editingLedgerId?ledger.find(x=>x.id===editingLedgerId):undefined;
+        if(editingLedgerId&&!old){setNotice('A receita que está sendo editada não foi encontrada. Atualize a página e tente novamente.');return}
+        const row={...old,id:editingLedgerId||uid(),type:'income',description,date:form.date,amount,status:form.status,paymentMode:form.paymentMode,customer:form.customer.trim(),notes:form.notes};
+        await db.ledger.put(row);await refresh();setNotice(old?'Receita atualizada.':'Receita registrada.');closeMovementModal();return;
       }
-      if(editingSaleId){setNotice('Mantenha o produto vinculado ou cancele esta edição para registrar uma receita avulsa.');return}
-      const old=editingLedgerId?ledger.find(x=>x.id===editingLedgerId):undefined;
-      const row={...old,id:editingLedgerId||uid(),type:'income',description,date:form.date,amount,status:form.status,paymentMode:form.paymentMode,notes:form.notes};
-      await db.ledger.put(row);await refresh();setNotice(old?'Receita atualizada.':'Receita registrada.');closeMovementModal();return;
-    }
-    if(editingSaleId||editingLedgerId){setNotice('Não é possível transformar uma receita existente em despesa durante a edição. Cancele e registre uma nova movimentação.');return}
-    if(form.paymentMode==='Cartão de crédito'){
-      if(editingExpenseId){setNotice('Para transformar uma saída simples em parcelamento, exclua a saída e registre-a novamente como cartão de crédito.');return}
-      let schedule;try{schedule=buildInstallmentSchedule(amount,num(form.installmentCount),form.firstDate)}catch(err){setNotice(err instanceof Error?err.message:'Dados do parcelamento inválidos.');return}
-      const oldPlan=editingInstallmentPlanId?installmentPlans.find(p=>p.id===editingInstallmentPlanId):undefined;
-      const planId=oldPlan?.id||uid(),oldRows=oldPlan?expenses.filter(e=>e.installmentPlanId===planId):[];
-      if(oldPlan&&oldRows.some(e=>e.status==='paid')){setNotice('Este parcelamento possui parcelas pagas. Não é possível alterar o plano completo.');return}
-      const existingByNumber=new Map(oldRows.map(e=>[e.installmentNumber,e]));
-      const nextRows=schedule.map(part=>{const old=existingByNumber.get(part.installmentNumber);return {id:old?.id||uid(),description,amount:part.amount,date:part.date,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,status:old?.status||'pending',notes:form.notes,purchaseDate:form.date,installmentPlanId:planId,installmentNumber:part.installmentNumber,installmentCount:part.installmentCount,installmentTotalAmount:amount}});
-      const plan={id:planId,description,totalAmount:amount,installmentCount:schedule.length,purchaseDate:form.date,firstDate:form.firstDate,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,notes:form.notes,createdAt:oldPlan?.createdAt||new Date().toISOString()};
-      await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{
-        await db.installmentPlans.put(plan);const keep=new Set(nextRows.map(row=>row.id));
-        for(const old of oldRows){if(!keep.has(old.id)){await db.expenses.delete(old.id);await db.ledger.where('expenseId').equals(old.id).delete();}}
-        for(const row of nextRows){await db.expenses.put(row);const oldMovement=await db.ledger.where('expenseId').equals(row.id).first();await db.ledger.put({id:oldMovement?.id||uid(),type:'expense',description:row.description,date:row.date,amount:row.amount,status:row.status,paymentMode:row.paymentMode,expenseId:row.id,installmentPlanId:planId,cardName:row.cardName,expenseClass:row.expenseClass});}
+      if(editingSaleId||editingLedgerId){setNotice('Não é possível transformar uma receita em despesa durante a edição. Cancele e registre uma nova movimentação.');return}
+      if(form.paymentMode==='Cartão de crédito'){
+        const singleInstallment=editingExpenseId?await db.expenses.get(editingExpenseId):undefined;
+        if(singleInstallment?.installmentPlanId){
+          const updated={...singleInstallment,description,amount,date:form.date,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,status:form.status,notes:form.notes};
+          await db.transaction('rw',db.expenses,db.ledger,db.installmentPlans,async()=>{
+            await db.expenses.put(updated);
+            const oldMovement=await db.ledger.where('expenseId').equals(updated.id).first();
+            await db.ledger.put({...oldMovement,id:oldMovement?.id||uid(),type:'expense',description,amount,date:form.date,status:form.status,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,expenseId:updated.id,installmentPlanId:updated.installmentPlanId});
+            const rows=(await db.expenses.toArray()).filter(row=>row.installmentPlanId===updated.installmentPlanId);
+            const total=Math.round(rows.reduce((sum,row)=>sum+Number(row.amount||0),0)*100)/100;
+            await db.installmentPlans.update(updated.installmentPlanId,{totalAmount:total,installmentCount:rows.length,description});
+          });
+          await refresh();setNotice('Parcela atualizada. O total do parcelamento foi recalculado.');closeMovementModal();return;
+        }
+        const count=num(form.installmentCount);
+        let schedule;try{schedule=buildInstallmentSchedule(amount,count,form.firstDate)}catch(err){setNotice(err instanceof Error?err.message:'Dados do parcelamento inválidos.');return}
+        const oldPlan=editingInstallmentPlanId?installmentPlans.find(p=>p.id===editingInstallmentPlanId):undefined;
+        if(editingInstallmentPlanId&&!oldPlan){setNotice('O parcelamento que está sendo editado não foi encontrado. Atualize a página e tente novamente.');return}
+        const planId=oldPlan?.id||uid(),oldRows=oldPlan?expenses.filter(e=>e.installmentPlanId===planId):[];
+        const oldSimple=editingExpenseId?await db.expenses.get(editingExpenseId):undefined;
+        const oldByNumber=new Map(oldRows.map(row=>[row.installmentNumber,row]));
+        const paidByNumber=new Map(oldRows.filter(row=>row.status==='paid').map(row=>[row.installmentNumber,row]));
+        const highestPaidNumber=Math.max(0,...Array.from(paidByNumber.keys()).map(Number));
+        if(count<highestPaidNumber){setNotice('A quantidade de parcelas não pode ficar abaixo de uma parcela que já foi paga.');return}
+        const paidTotal=Math.round(Array.from(paidByNumber.values()).reduce((sum,row)=>sum+Number(row.amount||0),0)*100)/100;
+        const remainingCents=Math.round((amount-paidTotal)*100);
+        if(remainingCents<0){setNotice('O valor total não pode ser menor que a soma das parcelas já pagas.');return}
+        const pendingParts=schedule.filter(part=>!paidByNumber.has(part.installmentNumber));
+        if(!pendingParts.length&&remainingCents>0){setNotice('Aumente a quantidade de parcelas para distribuir o valor restante.');return}
+        if(pendingParts.length&&remainingCents<pendingParts.length){setNotice('O valor restante é pequeno demais para a quantidade de parcelas pendentes.');return}
+        const baseCents=pendingParts.length?Math.floor(remainingCents/pendingParts.length):0;
+        let remainderCents=pendingParts.length?remainingCents%pendingParts.length:0;
+        const pendingAmounts=new Map<number,number>();
+        for(const part of pendingParts){pendingAmounts.set(part.installmentNumber,(baseCents+(remainderCents-->0?1:0))/100);}
+        const nextRows=schedule.map(part=>{
+          const old=oldByNumber.get(part.installmentNumber),paid=paidByNumber.get(part.installmentNumber);
+          if(paid)return {...paid,description,installmentNumber:part.installmentNumber,installmentCount:count,installmentTotalAmount:amount,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,notes:form.notes};
+          return {id:old?.id||uid(),description,amount:pendingAmounts.get(part.installmentNumber)??part.amount,date:part.date,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,status:'pending',notes:form.notes,purchaseDate:form.date,installmentPlanId:planId,installmentNumber:part.installmentNumber,installmentCount:count,installmentTotalAmount:amount};
+        });
+        const plan={id:planId,description,totalAmount:amount,installmentCount:count,purchaseDate:oldPlan?.purchaseDate||form.date,firstDate:form.firstDate,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,notes:form.notes,createdAt:oldPlan?.createdAt||new Date().toISOString()};
+        await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{
+          await db.installmentPlans.put(plan);
+          const keep=new Set(nextRows.map(row=>row.id));
+          for(const old of oldRows){if(!keep.has(old.id)){await db.expenses.delete(old.id);await db.ledger.where('expenseId').equals(old.id).delete();}}
+          for(const row of nextRows){
+            await db.expenses.put(row);
+            const oldMovement=await db.ledger.where('expenseId').equals(row.id).first();
+            await db.ledger.put({...oldMovement,id:oldMovement?.id||uid(),type:'expense',description:row.description,date:row.date,amount:row.amount,status:row.status,paymentMode:row.paymentMode,expenseId:row.id,installmentPlanId:planId,cardName:row.cardName,expenseClass:row.expenseClass});
+          }
+          if(oldSimple&&!oldSimple.installmentPlanId){await db.expenses.delete(oldSimple.id);await db.ledger.where('expenseId').equals(oldSimple.id).delete();}
+        });
+        await refresh();setNotice(oldPlan?'Parcelamento atualizado. As parcelas pagas foram preservadas.':'Compra no crédito registrada e parcelas lançadas nas saídas.');closeMovementModal();return;
+      }
+      if(editingInstallmentPlanId){setNotice('Este parcelamento deve continuar como cartão de crédito.');return}
+      const existing=editingExpenseId?await db.expenses.get(editingExpenseId):undefined;
+      if(existing?.installmentPlanId){setNotice('Esta parcela precisa continuar vinculada ao parcelamento.');return}
+      const id=existing?.id||uid(),row={...existing,id,description,amount,date:form.date,category:form.category,paymentMode:form.paymentMode,expenseClass:form.expenseClass,status:form.status,notes:form.notes};
+      const oldMovement=ledger.find(x=>x.expenseId===id);
+      await db.transaction('rw',db.expenses,db.ledger,async()=>{
+        await db.expenses.put(row);
+        await db.ledger.put({...oldMovement,id:oldMovement?.id||uid(),type:'expense',description,date:form.date,amount,status:form.status,paymentMode:form.paymentMode,expenseClass:form.expenseClass,expenseId:id});
       });
-      await refresh();setNotice(oldPlan?'Parcelamento atualizado.':'Compra no crédito registrada e parcelas lançadas nas saídas.');closeMovementModal();return;
-    }
-    if(editingInstallmentPlanId){setNotice('Um parcelamento existente não pode ser convertido em saída à vista. Exclua o plano e registre a nova movimentação.');return}
-    const existing=editingExpenseId?await db.expenses.get(editingExpenseId):undefined,id=existing?.id||uid();
-    const row={...existing,id,description,amount,date:form.date,category:form.category,paymentMode:form.paymentMode,expenseClass:form.expenseClass,status:form.status,notes:form.notes};
-    const oldMovement=ledger.find(x=>x.expenseId===id);
-    await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.put(row);await db.ledger.put({id:oldMovement?.id||uid(),type:'expense',description,date:form.date,amount,status:form.status,paymentMode:form.paymentMode,expenseClass:form.expenseClass,expenseId:id})});
-    await refresh();setNotice(existing?'Saída atualizada.':'Saída registrada.');closeMovementModal();
+      await refresh();setNotice(existing?'Saída atualizada.':'Saída registrada.');closeMovementModal();
+    }catch(error){setNotice(error instanceof Error?error.message:'Não foi possível salvar a movimentação.');}
   };
-  const setMovementType=(type:'income'|'expense')=>setMovementForm(form=>({...form,type,status:type==='income'?'received':'paid',paymentMode:type==='income'?'Pix':'Pix',productId:type==='income'?form.productId:''}));
+    const setMovementType=(type:'income'|'expense')=>setMovementForm(form=>({...form,type,status:type==='income'?'received':'paid',paymentMode:type==='income'?'Pix':'Pix',productId:type==='income'?form.productId:''}));
   const setMovementPayment=(paymentMode:string)=>setMovementForm(form=>({...form,paymentMode,status:paymentMode==='Cartão de crédito'?'pending':form.status,installmentCount:form.installmentCount||'2'}));
   const changeInstallmentStatus=async(e:Row)=>{
     if(!e.installmentPlanId){return}
