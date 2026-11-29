@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import Dexie, { type Table } from 'dexie';
 import { calculatePricing, parsePrintTimeToHours, MAISUM3D_DEFAULT_PRICING_SETTINGS, type PricingInput, type PricingResult } from './maisum3d/pricing-core';
+import { buildInstallmentSchedule } from './maisum3d/installments';
 
 type Row = { id: string; [key: string]: any };
 class MaisUmDB extends Dexie {
   filaments!: Table<Row, string>; pricedProducts!: Table<Row, string>; productSales!: Table<Row, string>;
-  expenses!: Table<Row, string>; operatingProvisions!: Table<Row, string>; ledger!: Table<Row, string>; settings!: Table<Row, string>;
+  expenses!: Table<Row, string>; operatingProvisions!: Table<Row, string>; ledger!: Table<Row, string>; settings!: Table<Row, string>; installmentPlans!: Table<Row, string>;
   constructor() {
     super('MaisUm3D');
     this.version(1).stores({
@@ -14,6 +15,7 @@ class MaisUmDB extends Dexie {
       operatingProvisions:'id,saleId,kind,status,date', ledger:'id,type,date',
       settings:'key',
     });
+    this.version(2).stores({ installmentPlans:'id,description,firstDate' });
   }
 }
 const db = new MaisUmDB();
@@ -55,6 +57,7 @@ export default function App() {
   const [products,setProducts]=useState<Row[]>([]);
   const [sales,setSales]=useState<Row[]>([]);
   const [expenses,setExpenses]=useState<Row[]>([]);
+  const [installmentPlans,setInstallmentPlans]=useState<Row[]>([]);
   const [provisions,setProvisions]=useState<Row[]>([]);
   const [ledger,setLedger]=useState<Row[]>([]);
   const [settings,setSettings]=useState<any>(defaultSettings);
@@ -62,14 +65,19 @@ export default function App() {
   const [pricing,setPricing]=useState<PricingInput>(defaultInput());
   const [result,setResult]=useState<PricingResult|null>(null);
   const [editingFilament,setEditingFilament]=useState<Row|null>(null);
+  const [editingProductId,setEditingProductId]=useState<string|null>(null);
+  const [editingSaleId,setEditingSaleId]=useState<string|null>(null);
+  const [editingExpenseId,setEditingExpenseId]=useState<string|null>(null);
+  const [editingInstallmentPlanId,setEditingInstallmentPlanId]=useState<string|null>(null);
+  const [installmentForm,setInstallmentForm]=useState({description:'',totalAmount:'',count:'2',firstDate:today(),category:'Insumo',paymentMode:'Cartão'});
   const [filamentForm,setFilamentForm]=useState({color:'',material:'PLA',brand:'',price:'',weight:'1000'});
   const [saleForm,setSaleForm]=useState({productId:'',date:today(),quantity:'1',unitPrice:'',paymentMode:'Pix',customer:'',status:'received',notes:''});
   const [expenseForm,setExpenseForm]=useState({description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:''});
   const [provisionForm,setProvisionForm]=useState({kind:'Manutenção',amount:'',date:today(),description:'',expenseId:''});
   const [query,setQuery]=useState('');
   const refresh=async()=>{
-    const [f,p,s,e,o,l,st]=await Promise.all([db.filaments.toArray(),db.pricedProducts.orderBy('createdAt').reverse().toArray(),db.productSales.toArray(),db.expenses.orderBy('date').reverse().toArray(),db.operatingProvisions.toArray(),db.ledger.toArray(),db.settings.get('pricing')]);
-    setFilaments(f);setProducts(p);setSales(s);setExpenses(e);setProvisions(o);setLedger(l);setSettings({...defaultSettings,...(st?.value||{})});
+    const [f,p,s,e,o,l,st,ip]=await Promise.all([db.filaments.toArray(),db.pricedProducts.orderBy('createdAt').reverse().toArray(),db.productSales.toArray(),db.expenses.orderBy('date').reverse().toArray(),db.operatingProvisions.toArray(),db.ledger.toArray(),db.settings.get('pricing'),db.installmentPlans.toArray()]);
+    setFilaments(f);setProducts(p);setSales(s);setExpenses(e);setProvisions(o);setLedger(l);setInstallmentPlans(ip);setSettings({...defaultSettings,...(st?.value||{})});
   };
   useEffect(()=>{(async()=>{await refresh();setReady(true)})().catch(e=>setNotice(String(e)))},[]);
   const saveSettings=async(next:any)=>{await db.settings.put({id:'pricing',key:'pricing',value:next});setSettings(next);};
@@ -77,9 +85,10 @@ export default function App() {
   const calculate=()=>{try{const r=calculatePricing(pricing);setResult(r);setNotice('Cálculo atualizado.');}catch(e){setResult(null);setNotice(e instanceof Error?e.message:'Não foi possível calcular.')}};
   const saveQuote=async()=>{
     if(!result){setNotice('Calcule o preço antes de salvar.');return}
-    const name=window.prompt('Nome do produto precificado:');if(!name?.trim())return;
-    const record={id:uid(),name:name.trim(),createdAt:new Date().toISOString(),input:pricing,result};
-    await db.pricedProducts.add(record);await refresh();setTab('products');setNotice('Produto precificado salvo.');
+    const existing=editingProductId?await db.pricedProducts.get(editingProductId):undefined;
+    const name=window.prompt('Nome do produto precificado:',existing?.name||'');if(!name?.trim())return;
+    const record={id:editingProductId||uid(),name:name.trim(),createdAt:existing?.createdAt||new Date().toISOString(),input:pricing,result};
+    await db.pricedProducts.put(record);setEditingProductId(null);await refresh();setTab('products');setNotice(existing?'Produto precificado atualizado.':'Produto precificado salvo.');
   };
   const saveFilament=async()=>{
     const price=num(filamentForm.price),weight=num(filamentForm.weight);
@@ -93,26 +102,63 @@ export default function App() {
   const addSale=async()=>{
     const product=products.find(p=>p.id===saleForm.productId),q=Math.floor(num(saleForm.quantity)),price=num(saleForm.unitPrice);
     if(!product||q<1||price<=0){setNotice('Selecione o produto e informe quantidade e preço válidos.');return}
-    const id=uid(),total=price*q,unit=product.result;
+    const existing=editingSaleId?sales.find(x=>x.id===editingSaleId):undefined;
+    if(existing&&provisions.some(p=>p.saleId===existing.id&&p.status==='used')){setNotice('Esta venda já possui provisões utilizadas. Para preservar o histórico, não é possível editar seus dados.');return}
+    const id=existing?.id||uid(),total=price*q,unit=product.result;
     const sale={id,productId:product.id,productName:product.name,date:saleForm.date,quantity:q,unitPrice:price,total,customer:saleForm.customer,paymentMode:saleForm.paymentMode,status:saleForm.status,notes:saleForm.notes,costPerPiece:unit.productionCostPerPiece,netProfitPerPiece:price-unit.productionCostPerPiece-(product.input.platformFixedFeePerOrder/q)-price*(product.input.platformPercent+product.input.taxPercent),maintenancePerPiece:unit.maintenanceProvisionPerPiece,indirectPerPiece:unit.indirectOperatingProvisionPerPiece,quoteSnapshot:product.result};
-    const income={id:uid(),type:'income',description:'Venda: '+product.name,date:saleForm.date,amount:total,status:saleForm.status,paymentMode:saleForm.paymentMode,linkedSaleId:id};
+    const oldIncome=ledger.find(x=>x.linkedSaleId===id);
+    const income={id:oldIncome?.id||uid(),type:'income',description:'Venda: '+product.name,date:saleForm.date,amount:total,status:saleForm.status,paymentMode:saleForm.paymentMode,linkedSaleId:id};
     const generated=[{id:uid(),saleId:id,kind:'Manutenção',amount:unit.maintenanceProvisionPerPiece*q,status:'reserved',date:saleForm.date,description:'Provisão da venda '+product.name},{id:uid(),saleId:id,kind:'Outras despesas operacionais',amount:unit.indirectOperatingProvisionPerPiece*q,status:'reserved',date:saleForm.date,description:'Provisão da venda '+product.name}].filter(x=>x.amount>0);
-    await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.add(sale);await db.ledger.add(income);await db.operatingProvisions.bulkAdd(generated)});
-    setSaleForm({productId:'',date:today(),quantity:'1',unitPrice:'',paymentMode:'Pix',customer:'',status:'received',notes:''});await refresh();setNotice('Venda registrada e provisões geradas.');
+    await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{
+      await db.productSales.put(sale);
+      await db.ledger.put(income);
+      if(existing)await db.operatingProvisions.where('saleId').equals(id).delete();
+      await db.operatingProvisions.bulkAdd(generated);
+    });
+    setEditingSaleId(null);setSaleForm({productId:'',date:today(),quantity:'1',unitPrice:'',paymentMode:'Pix',customer:'',status:'received',notes:''});await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisões geradas.');
   };
+  const startEditSale=(s:Row)=>{setEditingSaleId(s.id);setSaleForm({productId:s.productId,date:s.date,quantity:String(s.quantity),unitPrice:String(s.unitPrice),paymentMode:s.paymentMode||'Pix',customer:s.customer||'',status:s.status||'received',notes:s.notes||''});setTab('sales')};
+  const deleteSale=async(s:Row)=>{if(!window.confirm('Excluir a venda, sua entrada e as provisões relacionadas?'))return;await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.delete(s.id);await db.ledger.where('linkedSaleId').equals(s.id).delete();await db.operatingProvisions.where('saleId').equals(s.id).delete()});await refresh();setNotice('Venda excluída.')};
   const addExpense=async()=>{
     const amount=num(expenseForm.amount);if(!expenseForm.description.trim()||amount<=0){setNotice('Informe descrição e valor válidos.');return}
-    const id=uid(),row={id,...expenseForm,amount};await db.expenses.add(row);
-    await db.ledger.add({id:uid(),type:'expense',description:expenseForm.description,date:expenseForm.date,amount,status:expenseForm.status,paymentMode:expenseForm.paymentMode,expenseId:id});
-    await refresh();setExpenseForm({description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:''});setNotice('Saída registrada.');
+    const existing=editingExpenseId?await db.expenses.get(editingExpenseId):undefined;
+    const id=existing?.id||uid(),row={...existing,id,...expenseForm,amount};
+    const oldLedger=ledger.find(x=>x.expenseId===id);
+    await db.transaction('rw',db.expenses,db.ledger,async()=>{
+      await db.expenses.put(row);
+      await db.ledger.put({id:oldLedger?.id||uid(),type:'expense',description:expenseForm.description,date:expenseForm.date,amount,status:expenseForm.status,paymentMode:expenseForm.paymentMode,expenseId:id,installmentPlanId:existing?.installmentPlanId});
+    });
+    setEditingExpenseId(null);await refresh();setExpenseForm({description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:''});setNotice(existing?'Saída atualizada.':'Saída registrada.');
   };
+  const startEditExpense=(e:Row)=>{setEditingExpenseId(e.id);setExpenseForm({description:e.description,amount:moneyInput(e.amount),date:e.date,category:e.category||'Insumo',paymentMode:e.paymentMode||'Pix',status:e.status||'paid',notes:e.notes||''});setTab('expenses')};
+  const deleteExpense=async(e:Row)=>{if(!window.confirm('Excluir esta saída?'))return;await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.delete(e.id);await db.ledger.where('expenseId').equals(e.id).delete()});await refresh();setNotice('Saída excluída.')};
+  const saveInstallmentPlan=async()=>{
+    const total=num(installmentForm.totalAmount),count=Math.floor(num(installmentForm.count));
+    if(!installmentForm.description.trim()){setNotice('Informe a descrição do parcelamento.');return}
+    let schedule;try{schedule=buildInstallmentSchedule(total,count,installmentForm.firstDate)}catch(err){setNotice(err instanceof Error?err.message:'Não foi possível gerar as parcelas.');return}
+    const oldPlan=editingInstallmentPlanId?installmentPlans.find(p=>p.id===editingInstallmentPlanId):undefined;
+    const planId=oldPlan?.id||uid(),oldRows=oldPlan?expenses.filter(e=>e.installmentPlanId===planId):[];
+    if(oldPlan&&oldRows.some(e=>e.status==='paid')){setNotice('Este parcelamento possui parcelas pagas. Edite as parcelas individualmente no histórico de saídas para preservar o histórico.');return}
+    const byNumber=new Map(oldRows.map(e=>[e.installmentNumber,e]));
+    const nextRows=schedule.map(part=>{const old=byNumber.get(part.installmentNumber);return {id:old?.id||uid(),description:installmentForm.description.trim(),amount:part.amount,date:part.date,category:installmentForm.category,paymentMode:installmentForm.paymentMode,status:old?.status||'pending',notes:'',installmentPlanId:planId,installmentNumber:part.installmentNumber,installmentCount:part.installmentCount,installmentTotalAmount:total}});
+    const plan={id:planId,description:installmentForm.description.trim(),totalAmount:total,installmentCount:count,firstDate:installmentForm.firstDate,category:installmentForm.category,paymentMode:installmentForm.paymentMode,createdAt:oldPlan?.createdAt||new Date().toISOString()};
+    await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{
+      await db.installmentPlans.put(plan);
+      const keep=new Set(nextRows.map(r=>r.id));
+      for(const old of oldRows){if(!keep.has(old.id)){await db.expenses.delete(old.id);await db.ledger.where('expenseId').equals(old.id).delete();}}
+      for(const row of nextRows){await db.expenses.put(row);const oldMovement=await db.ledger.where('expenseId').equals(row.id).first();await db.ledger.put({id:oldMovement?.id||uid(),type:'expense',description:row.description,date:row.date,amount:row.amount,status:row.status,paymentMode:row.paymentMode,expenseId:row.id,installmentPlanId:planId});}
+    });
+    setEditingInstallmentPlanId(null);setInstallmentForm({description:'',totalAmount:'',count:'2',firstDate:today(),category:'Insumo',paymentMode:'Cartão'});await refresh();setNotice(oldPlan?'Parcelamento atualizado.':'Parcelamento criado e parcelas adicionadas às saídas.');
+  };
+  const startEditInstallmentPlan=(p:Row)=>{setEditingInstallmentPlanId(p.id);setInstallmentForm({description:p.description,totalAmount:moneyInput(p.totalAmount),count:String(p.installmentCount),firstDate:p.firstDate,category:p.category,paymentMode:p.paymentMode});setTab('expenses')};
+  const deleteInstallmentPlan=async(p:Row)=>{if(!window.confirm('Excluir o parcelamento e todas as parcelas lançadas nas saídas?'))return;const rows=expenses.filter(e=>e.installmentPlanId===p.id);await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{for(const row of rows){await db.expenses.delete(row.id);await db.ledger.where('expenseId').equals(row.id).delete();}await db.installmentPlans.delete(p.id)});await refresh();setNotice('Parcelamento e parcelas excluídos.')};
   const useProvision=async()=>{
     const amount=num(provisionForm.amount),available=provisions.filter(p=>p.kind===provisionForm.kind&&p.status==='reserved').reduce((s,p)=>s+p.amount,0);
     if(amount<=0||amount>available){setNotice('O valor precisa ser positivo e não pode superar o saldo reservado.');return}
     const id=uid(),remaining=amount;let toUse=remaining;
     const targets=provisions.filter(p=>p.kind===provisionForm.kind&&p.status==='reserved').sort((a,b)=>a.date.localeCompare(b.date));
     await db.transaction('rw',db.operatingProvisions,db.expenses,db.ledger,async()=>{
-      for(const p of targets){if(toUse<=0)break;const used=Math.min(p.amount,toUse);await db.operatingProvisions.update(p.id,{amount:p.amount-used,status:p.amount-used<0.005?'consumed':'reserved'});await db.operatingProvisions.add({id:uid(),saleId:p.saleId,kind:p.kind,amount:used,status:'used',date:provisionForm.date,description:provisionForm.description||'Utilização de provisão: '+p.kind,sourceProvisionId:p.id});toUse-=used;}
+      for(const p of targets){if(toUse<=0)break;const used=Math.min(p.amount,toUse);await db.operatingProvisions.update(p.id,{amount:p.amount-used,status:p.amount-used<0.005?'consumed':'reserved'});await db.operatingProvisions.add({id:uid(),saleId:p.saleId,kind:p.kind,amount:used,status:'used',date:provisionForm.date,description:provisionForm.description||'Utilização de provisão: '+p.kind,sourceProvisionId:p.id,provisionUseId:id});toUse-=used;}
       const expense={id,description:provisionForm.description||'Utilização de provisão: '+provisionForm.kind,amount,date:provisionForm.date,category:'Outras despesas',paymentMode:'Pix',status:'paid',provisionUse:true};
       await db.expenses.add(expense);await db.ledger.add({id:uid(),type:'expense',description:expense.description,date:expense.date,amount,status:'paid',paymentMode:'Pix',expenseId:id});
     });
@@ -126,7 +172,7 @@ export default function App() {
   const patrimony=totalIncome-totalExpense;
   const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'patrimony',label:'Patrimônio'},{key:'pricing',label:'Precificar'},{key:'products',label:'Produtos precificados'},{key:'sales',label:'Vendas / Entradas'},{key:'expenses',label:'Saídas'},{key:'provisions',label:'Despesas operacionais'},{key:'filaments',label:'Filamentos'},{key:'settings',label:'Configurações'}];
   if(!ready)return <div className="loading">Carregando MaisUm3D…</div>;
-  return <div className="app"><aside className="sidebar"><div className="brand"><b>MaisUm<span>3D</span></b><small>GESTÃO DE IMPRESSÃO 3D</small></div><nav>{tabs.map(t=><button key={t.key} className={tab===t.key?'active':''} onClick={()=>setTab(t.key)}>{t.label}</button>)}</nav><footer>Dados salvos neste dispositivo</footer></aside><main><header><div><small>MAISUM3D / GESTÃO</small><h1>{tabs.find(t=>t.key===tab)?.label}</h1></div><button className="secondary" onClick={async()=>{const data={app:'MaisUm3D',schemaVersion:1,exportedAt:new Date().toISOString(),tables:{filaments:await db.filaments.toArray(),pricedProducts:await db.pricedProducts.toArray(),productSales:await db.productSales.toArray(),expenses:await db.expenses.toArray(),operatingProvisions:await db.operatingProvisions.toArray(),ledger:await db.ledger.toArray(),settings:await db.settings.toArray()}};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='maisum3d-backup.json';a.click();URL.revokeObjectURL(a.href)}}>Exportar JSON</button><label className="secondary upload">Importar JSON<input type="file" accept="application/json" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;try{
+  return <div className="app"><aside className="sidebar"><div className="brand"><b>MaisUm<span>3D</span></b><small>GESTÃO DE IMPRESSÃO 3D</small></div><nav>{tabs.map(t=><button key={t.key} className={tab===t.key?'active':''} onClick={()=>setTab(t.key)}>{t.label}</button>)}</nav><footer>Dados salvos neste dispositivo</footer></aside><main><header><div><small>MAISUM3D / GESTÃO</small><h1>{tabs.find(t=>t.key===tab)?.label}</h1></div><button className="secondary" onClick={async()=>{const data={app:'MaisUm3D',schemaVersion:2,exportedAt:new Date().toISOString(),tables:{filaments:await db.filaments.toArray(),pricedProducts:await db.pricedProducts.toArray(),productSales:await db.productSales.toArray(),expenses:await db.expenses.toArray(),installmentPlans:await db.installmentPlans.toArray(),operatingProvisions:await db.operatingProvisions.toArray(),ledger:await db.ledger.toArray(),settings:await db.settings.toArray()}};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='maisum3d-backup.json';a.click();URL.revokeObjectURL(a.href)}}>Exportar JSON</button><label className="secondary upload">Importar JSON<input type="file" accept="application/json" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;try{
   const data=JSON.parse(await file.text());
   if(data.app!=='MaisUm3D')throw new Error('Arquivo não é um arquivo MaisUm3D válido.');
   if(data.importType==='filaments'){
@@ -138,7 +184,7 @@ export default function App() {
     setNotice(rows.length+' filamentos importados/atualizados. Os demais dados foram preservados.');
   }else{
     if(!data.tables)throw new Error('Arquivo não é um backup MaisUm3D válido.');
-    const names=['filaments','pricedProducts','productSales','expenses','operatingProvisions','ledger','settings'];
+    const names=['filaments','pricedProducts','productSales','expenses','installmentPlans','operatingProvisions','ledger','settings'];
     await db.transaction('rw',names.map(n=>db.table(n)),async()=>{for(const n of names){await db.table(n).clear();await db.table(n).bulkPut(data.tables[n]||[])}});
     await refresh();
     setNotice('Backup importado com sucesso.');
