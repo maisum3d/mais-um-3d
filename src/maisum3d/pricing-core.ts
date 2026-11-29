@@ -179,6 +179,6 @@ export const MAISUM3D_DEFAULT_PRICING_SETTINGS = {
   averagePowerWatts: 95, electricityCostPerKwh: 1.03, additionalWastePercent: 0.05, purgeGramsPerPiece: 0,
   packagingCostPerPiece: 1.5, laborCostPerHour: 15, jobPreparationMinutes: 15, finishingMinutesPerPiece: 0,
   manualAssemblyMinutesPerExtraColor: 2, machinePurchaseCost: 4738.94, machineUsefulLifeHours: 5000,
-  maintenanceReservePerPrintHour: 0.5, indirectCostPercent: 0.1, platformFixedFeePerOrder: 0,
+  maintenanceReservePerPrintHour: 0.94, indirectCostPercent: 0.1, platformFixedFeePerOrder: 0,
   platformPercent: 0, taxPercent: 0, desiredProfitMargin: 0.3, simultaneousFilamentSlots: 4,
 } as const;
