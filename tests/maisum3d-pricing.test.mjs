@@ -38,3 +38,14 @@ test('previsão destina R$ 0,50 por hora de impressão à manutenção e divide 
   assert.equal(twoPieces.maintenanceProvision,1.86);
   assert.equal(twoPieces.maintenanceProvisionPerPiece,0.93);
 });
+
+test('lucro líquido desconta manutenção, mas não desconta custos indiretos como provisão por peça',()=>{
+  const input={...MAISUM3D_DEFAULT_PRICING_SETTINGS,quantity:2,printTime:'2',indirectCostPercent:0.1,filaments:[{color:'Preto',material:'PLA',gramsPerPiece:20,costPerKg:100}]};
+  const result=calculatePricing(input);
+  const fees=result.platformFixedFee+result.platformPercentCost+result.taxCost;
+  assert.equal(result.productionCostPerPiece,result.directProductionCost/2);
+  assert.equal(result.indirectOperatingProvisionPerPiece,0);
+  assert.equal(result.totalOperatingProvisionPerPiece,result.maintenanceProvisionPerPiece);
+  assert.ok(Math.abs(result.netProfitForOrder-(result.suggestedSalePriceForOrder-result.directProductionCost-fees))<0.01);
+  assert.ok(result.netProfitForOrder>result.suggestedSalePriceForOrder-result.totalProductionCost-fees);
+});
