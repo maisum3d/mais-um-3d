@@ -395,7 +395,7 @@ export default function App() {
   const provisionBalance=provisions.filter(p=>p.kind==='Manutenção'&&p.status==='reserved').reduce((s,p)=>s+Number(p.amount||0),0);
   const netProfit=sales.filter(x=>x.status!=='cancelled').reduce((s,x)=>s+x.netProfitPerPiece*x.quantity,0);
   const profitSharing=useMemo(()=>calculateProfitSharing([
-    ...sales.filter(sale=>sale.status!=='cancelled').map(sale=>({type:'income' as const,date:String(sale.date||''),amount:(Number(sale.unitPrice||0)-Number(sale.maintenancePerPiece||0))*Number(sale.quantity||0),status:sale.status})),
+    ...sales.filter(sale=>sale.status!=='cancelled').map(sale=>({type:'income' as const,date:String(sale.date||''),amount:Number(sale.unitPrice||0)*Number(sale.quantity||0),maintenanceReserve:Number(sale.maintenancePerPiece||0)*Number(sale.quantity||0),status:sale.status})),
     ...ledger.filter(row=>row.type==='income'&&!row.linkedSaleId).map(row=>({type:'income' as const,date:String(row.date||''),amount:Number(row.amount||0),status:row.status})),
     ...expenses.map(row=>({type:'expense' as const,date:String(row.date||''),amount:Number(row.amount||0),paymentMode:row.paymentMode,status:row.status})),
   ]),[sales,ledger,expenses]);
