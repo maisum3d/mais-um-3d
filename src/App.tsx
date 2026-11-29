@@ -490,8 +490,8 @@ const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'sal
       </section>
      <section className="panel">
        <h2>Resumo mensal</h2>
-       <div className="table-scroll"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Despesas</th><th>1/3</th><th>1/3</th><th>1/3 empresa</th><th>Patrimônio acumulado</th><th>Saldo em caixa</th></tr></thead>
-        <tbody>{monthlyPatrimonyReport.map(row=><tr key={row.month}><td>{monthLabel(row.month)}</td><td>{brl(row.income)}</td><td>{brl(row.expense)}</td><td>{brl(row.myShare)}</td><td>{brl(row.partnerShare)}</td><td><strong>{brl(row.companyShare)}</strong></td><td>{brl(row.companyAccumulated)}</td><td>{brl(row.cashBalance)}</td></tr>)}{!monthlyPatrimonyReport.length&&<tr><td colSpan={8}>Nenhuma movimentação registrada.</td></tr>}</tbody></table></div>
+       <div className="table-scroll"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Despesas</th><th>1/3</th><th>1/3</th><th>1/3 empresa</th><th>Patrimônio acumulado</th></tr></thead>
+        <tbody>{monthlyPatrimonyReport.map(row=><tr key={row.month}><td>{monthLabel(row.month)}</td><td>{brl(row.income)}</td><td>{brl(row.expense)}</td><td>{brl(row.myShare)}</td><td>{brl(row.partnerShare)}</td><td><strong>{brl(row.companyShare)}</strong></td><td>{brl(row.companyAccumulated)}</td></tr>)}{!monthlyPatrimonyReport.length&&<tr><td colSpan={7}>Nenhuma movimentação registrada.</td></tr>}</tbody></table></div>
      </section>
      <section className="panel">
        <h2>Movimentações por mês</h2>
