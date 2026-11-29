@@ -18,7 +18,7 @@ test('usa todos os filamentos informados, inclusive a última cor',()=>{
   assert.ok(result.materialCost>0);
 });
 test('tempo convertido alimenta energia, depreciação e manutenção',()=>{
-  const input={...MAISUM3D_DEFAULT_PRICING_SETTINGS,quantity:1,printTime:'3:43',filaments:[{color:'Preto',material:'PLA',gramsPerPiece:20,costPerKg:100}]};
+  const input={...MAISUM3D_DEFAULT_PRICING_SETTINGS,maintenanceReservePerPrintHour:0.5,quantity:1,printTime:'3:43',filaments:[{color:'Preto',material:'PLA',gramsPerPiece:20,costPerKg:100}]};
   const result=calculatePricing(input);
   assert.ok(Math.abs(result.electricityCost-(95/1000*(3+43/60)*1.03))<0.01);
   assert.ok(Math.abs(result.machineDepreciation-(3+43/60)*4738.94/5000)<0.01);
