@@ -59,7 +59,7 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
     grouped.set(month, totals);
   }
   let myAccumulatedCents = 0, partnerAccumulatedCents = 0, companyShareAccumulatedCents = 0;
-  let companyExpensesAccumulatedCents = 0, operationalCostsAccumulatedCents = 0, companyAccumulatedCents = 0;
+  let companyExpensesAccumulatedCents = 0, operationalCostsAccruedAccumulatedCents = 0, operationalCostsAccumulatedCents = 0, companyAccumulatedCents = 0;
   let cashExpensesAccumulatedCents = 0, cashBalanceCents = 0;
   const months: MonthlyProfitSharing[] = Array.from(grouped.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([month, totals]) => {
     const grossResultCents = cents(totals.income);
@@ -67,15 +67,17 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
     const grossCompanyShareCents = grossResultCents - grossParticipantShareCents * 2;
     const participantShareCents = grossParticipantShareCents;
     const companyExpensesCents = cents(totals.companyExpenses);
-    const companyShareCents = grossCompanyShareCents - companyExpensesCents;
-    const resultCents = grossResultCents - companyExpensesCents;
-    operationalCostsAccumulatedCents = Math.max(0, operationalCostsAccumulatedCents + cents(totals.operationalCost) - companyExpensesCents);
+    const operationalCostCents = cents(totals.operationalCost);
+    const companyShareCents = grossCompanyShareCents;
+    const resultCents = grossResultCents - Math.max(operationalCostCents, companyExpensesCents);
+    operationalCostsAccruedAccumulatedCents += operationalCostCents;
+    companyExpensesAccumulatedCents += companyExpensesCents;
+    operationalCostsAccumulatedCents = Math.max(0, operationalCostsAccruedAccumulatedCents - companyExpensesAccumulatedCents);
     const cashExpensesCents = cents(totals.cashExpenses);
     myAccumulatedCents += participantShareCents;
     partnerAccumulatedCents += participantShareCents;
     companyShareAccumulatedCents += companyShareCents;
-    companyExpensesAccumulatedCents += companyExpensesCents;
-    companyAccumulatedCents += companyShareCents;
+    companyAccumulatedCents = companyShareAccumulatedCents - Math.max(operationalCostsAccruedAccumulatedCents, companyExpensesAccumulatedCents);
     cashExpensesAccumulatedCents += cashExpensesCents;
     // O caixa acompanha o 1/3 bruto da empresa e as saídas efetivamente pagas
     // com "Saldo em caixa". A reserva de manutenção é controlada separadamente.
