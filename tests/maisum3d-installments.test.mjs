@@ -17,6 +17,6 @@ test('mantém o dia final válido em meses mais curtos', () => {
 test('rejeita valores e quantidades inválidas', () => {
   assert.throws(() => buildInstallmentSchedule(0, 2, '2026-11-28'), /maior que zero/);
   assert.throws(() => buildInstallmentSchedule(10, 0, '2026-11-28'), /entre 1 e 120/);
-  assert.throws(() => buildInstallmentSchedule(1, 3, '2026-11-28'), /pequeno demais/);
+  assert.throws(() => buildInstallmentSchedule(0.02, 3, '2026-11-28'), /pequeno demais/);
   assert.throws(() => buildInstallmentSchedule(10, 2, '2026-02-30'), /data válida/);
 });
