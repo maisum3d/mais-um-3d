@@ -70,3 +70,16 @@ test('calcula patrimônio e caixa acumulados em ordem cronológica',()=>{
   assert.equal(report.months[1].cashBalance,61);
   assert.equal(report.months[1].companyAccumulated,51);
 });
+
+test('pagar um custo já acumulado reduz a reserva sem descontar o lucro duas vezes',()=>{
+  const report=calculateProfitSharing([
+    {type:'income',date:'2026-10-01',amount:99,operationalCost:10},
+    {type:'expense',date:'2026-11-05',amount:10,paymentMode:'Pix'},
+  ]);
+  assert.equal(report.months[0].operatingResult,89);
+  assert.equal(report.months[0].operationalCosts,10);
+  assert.equal(report.months[1].operatingResult,0);
+  assert.equal(report.months[1].operationalCosts,0);
+  assert.equal(report.operatingResultAccumulated,89);
+  assert.equal(report.companyAccumulated,23);
+});
