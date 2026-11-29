@@ -53,7 +53,7 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
       totals.income += amount;
       totals.operationalCost += Number(entry.operationalCost || 0);
     } else if (entry.type === 'expense') {
-      if (!entry.provisionUse) totals.companyExpenses += amount;
+      totals.companyExpenses += amount;
       if (entry.paymentMode === 'Saldo em caixa') totals.cashExpenses += amount;
     }
     grouped.set(month, totals);
