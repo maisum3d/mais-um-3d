@@ -85,7 +85,7 @@ export default function App() {
   const [query,setQuery]=useState('');
   const [movementModalOpen,setMovementModalOpen]=useState(false);
   const [editingLedgerId,setEditingLedgerId]=useState<string|null>(null);
-  const [movementForm,setMovementForm]=useState({type:'expense',description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'2',firstDate:today(),expenseClass:'Essencial'});
+  const [movementForm,setMovementForm]=useState({type:'expense',description:'',amount:'',unitPrice:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'2',firstDate:today(),expenseClass:'Essencial'});
   const refresh=async()=>{
     const [f,p,s,e,o,l,st,ip]=await Promise.all([db.filaments.toArray(),db.pricedProducts.orderBy('createdAt').reverse().toArray(),db.productSales.toArray(),db.expenses.orderBy('date').reverse().toArray(),db.operatingProvisions.toArray(),db.ledger.toArray(),db.settings.get('pricing'),db.installmentPlans.toArray()]);
     const normalizedSales=s.map((sale:Row)=>{const quote=p.find((item:Row)=>item.id===sale.productId);if(!quote)return sale;const quotedQuantity=Math.max(1,Number(quote.input?.quantity)||1);const directCostTotal=Number(quote.result?.directProductionCost??((quote.result?.totalProductionCost??quote.result?.productionCostPerPiece*quotedQuantity)-(quote.result?.indirectOperatingCost||0)));const directCostPerPiece=directCostTotal/quotedQuantity;const fee=Number(quote.input?.platformFixedFeePerOrder||0)/Math.max(1,Number(sale.quantity)||1);const variableFees=Number(sale.unitPrice||0)*(Number(quote.input?.platformPercent||0)+Number(quote.input?.taxPercent||0));return {...sale,costPerPiece:directCostPerPiece,netProfitPerPiece:Number(sale.unitPrice||0)-directCostPerPiece-fee-variableFees,maintenancePerPiece:Number(quote.result?.maintenanceProvisionPerPiece??sale.maintenancePerPiece??0),indirectPerPiece:0};});
@@ -111,26 +111,37 @@ export default function App() {
   const startEditFilament=(f:Row)=>{setEditingFilament(f);setFilamentForm({color:f.color||'',material:f.material,brand:f.brand||'',price:moneyInput(f.price),weight:String(f.weight)})};
   const addPricingLine=()=>{const f=filaments[0];setPricing(p=>({...p,filaments:[...p.filaments,{id:f?.id||uid(),color:f?.color||f?.material||'',material:f?.material||'PLA',gramsPerPiece:0,costPerKg:f?.costPerKg||0}]}));};
   const changeLine=(i:number,key:string,value:any)=>setPricing(p=>({...p,filaments:p.filaments.map((f,j)=>j===i?{...f,[key]:value}:f)}));
-  const addSale=async()=>{
-    const product=products.find(p=>p.id===saleForm.productId),q=Math.floor(num(saleForm.quantity)),price=num(saleForm.unitPrice);
-    if(!product||q<1||price<=0){setNotice('Selecione o produto e informe quantidade e preço válidos.');return}
-    const existing=editingSaleId?sales.find(x=>x.id===editingSaleId):undefined;
-    if(existing&&provisions.some(p=>p.saleId===existing.id&&p.status==='used')){setNotice('Esta venda já possui provisões utilizadas. Para preservar o histórico, não é possível editar seus dados.');return}
-    const id=existing?.id||uid(),total=price*q,unit=product.result;
-    const sale={id,productId:product.id,productName:product.name,date:saleForm.date,quantity:q,unitPrice:price,total,customer:saleForm.customer,paymentMode:saleForm.paymentMode,status:saleForm.status,notes:saleForm.notes,costPerPiece:unit.productionCostPerPiece,netProfitPerPiece:price-unit.productionCostPerPiece-(product.input.platformFixedFeePerOrder/q)-price*(product.input.platformPercent+product.input.taxPercent),maintenancePerPiece:unit.maintenanceProvisionPerPiece,indirectPerPiece:0,quoteSnapshot:product.result};
-    const oldIncome=ledger.find(x=>x.linkedSaleId===id);
-    const income={id:oldIncome?.id||uid(),type:'income',description:'Venda: '+product.name,date:saleForm.date,amount:total,status:saleForm.status,paymentMode:saleForm.paymentMode,linkedSaleId:id};
-    const generated=[{id:uid(),saleId:id,kind:'Manutenção',amount:unit.maintenanceProvisionPerPiece*q,status:'reserved',date:saleForm.date,description:'Provisão de manutenção da venda '+product.name}].filter(x=>x.amount>0);
-    await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{
-      await db.productSales.put(sale);
-      await db.ledger.put(income);
-      if(existing)await db.operatingProvisions.where('saleId').equals(id).delete();
-      await db.operatingProvisions.bulkAdd(generated);
-    });
-    setEditingSaleId(null);setSaleForm({productId:'',date:today(),quantity:'1',unitPrice:'',paymentMode:'Pix',customer:'',status:'received',notes:''});await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisões geradas.');
+  const syncSaleMaintenanceProvision=async(saleId:string,productName:string,date:string,expectedAmount:number)=>{
+    const related=await db.operatingProvisions.where('saleId').equals(saleId).toArray();
+    const used=related.filter(p=>p.kind==='Manutenção'&&p.status==='used');
+    const usedTotal=used.reduce((sum,p)=>sum+Number(p.amount||0),0);
+    const referenced=new Set(used.map(p=>p.sourceProvisionId).filter(Boolean));
+    const sources=related.filter(p=>p.kind==='Manutenção'&&p.status!=='used');
+    const preferred=sources.find(p=>referenced.has(p.id))||sources[0];
+    const remaining=Math.max(0,Math.round((expectedAmount-usedTotal)*100)/100);
+    for(const source of sources){
+      if(source.id===preferred?.id){await db.operatingProvisions.update(source.id,{amount:remaining,status:remaining>0?'reserved':'consumed',date,description:'Provisão de manutenção da venda '+productName});}
+      else if(referenced.has(source.id)){await db.operatingProvisions.update(source.id,{amount:0,status:'consumed'});}
+      else{await db.operatingProvisions.delete(source.id);}
+    }
+    if(!preferred&&remaining>0)await db.operatingProvisions.add({id:uid(),saleId,kind:'Manutenção',amount:remaining,status:'reserved',date,description:'Provisão de manutenção da venda '+productName});
   };
-  const startEditSale=(s:Row)=>{if(provisions.some(p=>p.saleId===s.id&&p.status==='used')){setNotice('Esta venda possui provisões utilizadas e não pode ser editada.');return}setEditingSaleId(s.id);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'income',description:'Venda: '+s.productName,amount:moneyInput(s.total),date:s.date,category:'Insumo',paymentMode:s.paymentMode||'Pix',status:s.status||'received',notes:s.notes||'',productId:s.productId,quantity:String(s.quantity),customer:s.customer||'',cardName:'',installmentCount:'1',firstDate:s.date,expenseClass:'Essencial'});setTab('movements');setMovementModalOpen(true)};
-  const deleteSale=async(s:Row)=>{if(provisions.some(p=>p.saleId===s.id&&p.status==='used')){setNotice('Esta venda já possui provisões utilizadas. Não é possível excluí-la sem comprometer o histórico dessas despesas.');return}if(!window.confirm('Excluir a venda, sua entrada e as provisões relacionadas?'))return;await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.delete(s.id);await db.ledger.where('linkedSaleId').equals(s.id).delete();await db.operatingProvisions.where('saleId').equals(s.id).delete()});await refresh();setNotice('Venda excluída.')};
+  const deleteSale=async(s:Row)=>{
+    if(!window.confirm('Excluir esta venda e sua entrada? Utilizações de manutenção já registradas serão preservadas como histórico.'))return;
+    await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{
+      const related=await db.operatingProvisions.where('saleId').equals(s.id).toArray();
+      const used=related.filter(p=>p.status==='used');
+      const referenced=new Set(used.map(p=>p.sourceProvisionId).filter(Boolean));
+      for(const row of related){
+        if(row.status==='used')continue;
+        if(referenced.has(row.id))await db.operatingProvisions.update(row.id,{amount:0,status:'consumed',description:'Reserva histórica da venda removida'});
+        else await db.operatingProvisions.delete(row.id);
+      }
+      await db.productSales.delete(s.id);
+      await db.ledger.where('linkedSaleId').equals(s.id).delete();
+    });
+    await refresh();setNotice('Venda excluída. As utilizações anteriores de manutenção foram mantidas no histórico.');
+  };
   const addExpense=async()=>{
     const amount=num(expenseForm.amount);if(!expenseForm.description.trim()||amount<=0){setNotice('Informe descrição e valor válidos.');return}
     const existing=editingExpenseId?await db.expenses.get(editingExpenseId):undefined;
@@ -142,8 +153,34 @@ export default function App() {
     });
     setEditingExpenseId(null);await refresh();setExpenseForm({description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:''});setNotice(existing?'Saída atualizada.':'Saída registrada.');
   };
-  const startEditExpense=(e:Row)=>{if(e.provisionUse){setNotice('Esse lançamento é uma utilização de provisão. Edite-o pela aba Despesas operacionais para manter o saldo reservado correto.');setTab('provisions');return}if(e.installmentPlanId){const plan=installmentPlans.find(p=>p.id===e.installmentPlanId);if(plan){startEditInstallmentPlan(plan);return}}setEditingExpenseId(e.id);setEditingSaleId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:e.description,amount:moneyInput(e.amount),date:e.date,category:e.category||'Insumo',paymentMode:e.paymentMode||'Pix',status:e.status||'paid',notes:e.notes||'',productId:'',quantity:'1',customer:'',cardName:e.cardName||'',installmentCount:'1',firstDate:e.date,expenseClass:e.expenseClass||'Essencial'});setTab('movements');setMovementModalOpen(true)};
-  const deleteExpense=async(e:Row)=>{if(e.provisionUse){setNotice('Exclua essa utilização pela aba Despesas operacionais para devolver o valor à provisão.');setTab('provisions');return}if(!window.confirm('Excluir esta saída?'))return;await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.delete(e.id);await db.ledger.where('expenseId').equals(e.id).delete()});await refresh();setNotice('Saída excluída.')};
+  const startEditExpense=(e:Row)=>{if(e.provisionUse){setNotice('Utilizações de provisão são editadas pelo histórico de provisões para manter o saldo reservado correto.');setTab('provisions');return}setEditingExpenseId(e.id);setEditingSaleId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:e.description,amount:moneyInput(e.amount),unitPrice:'',date:e.date,category:e.category||'Insumo',paymentMode:e.paymentMode||'Pix',status:e.status||'paid',notes:e.notes||'',productId:'',quantity:'1',customer:'',cardName:e.cardName||'',installmentCount:'1',firstDate:e.date,expenseClass:e.expenseClass||'Essencial'});setTab('movements');setMovementModalOpen(true)};
+  const deleteSingleInstallment=async(e:Row)=>{
+    if(!window.confirm('Excluir somente esta parcela do parcelamento?'))return;
+    const planId=e.installmentPlanId as string;
+    await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{
+      await db.expenses.delete(e.id);await db.ledger.where('expenseId').equals(e.id).delete();
+      const remaining=(await db.expenses.toArray()).filter(row=>row.installmentPlanId===planId).sort((a,b)=>a.date.localeCompare(b.date)||a.installmentNumber-b.installmentNumber);
+      if(!remaining.length){await db.installmentPlans.delete(planId);return}
+      const newTotal=Math.round(remaining.reduce((sum,row)=>sum+Number(row.amount||0),0)*100)/100;
+      for(let i=0;i<remaining.length;i++)await db.expenses.update(remaining[i].id,{installmentNumber:i+1,installmentCount:remaining.length,installmentTotalAmount:newTotal});
+      await db.installmentPlans.update(planId,{totalAmount:newTotal,installmentCount:remaining.length});
+    });
+    await refresh();setNotice('Parcela excluída. O parcelamento foi atualizado com as parcelas restantes.');
+  };
+  const deleteExpense=async(e:Row)=>{
+    if(!window.confirm(e.provisionUse?'Excluir esta utilização e devolver o valor à reserva de manutenção?':'Excluir esta saída?'))return;
+    if(e.provisionUse){
+      await db.transaction('rw',db.operatingProvisions,db.expenses,db.ledger,async()=>{
+        const used=await db.operatingProvisions.where('provisionUseId').equals(e.id).toArray();
+        for(const entry of used){if(entry.sourceProvisionId){const source=await db.operatingProvisions.get(entry.sourceProvisionId);if(source)await db.operatingProvisions.update(source.id,{amount:Math.round((Number(source.amount||0)+Number(entry.amount||0))*100)/100,status:'reserved'});}await db.operatingProvisions.delete(entry.id);}
+        await db.expenses.delete(e.id);await db.ledger.where('expenseId').equals(e.id).delete();
+      });
+      await refresh();setNotice('Utilização excluída e valor devolvido à reserva.');return;
+    }
+    if(e.installmentPlanId){await deleteSingleInstallment(e);return}
+    await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.delete(e.id);await db.ledger.where('expenseId').equals(e.id).delete()});
+    await refresh();setNotice('Saída excluída.');
+  };
   const saveInstallmentPlan=async()=>{
     const total=num(installmentForm.totalAmount),count=num(installmentForm.count);
     if(!installmentForm.description.trim()){setNotice('Informe a descrição do parcelamento.');return}
@@ -162,8 +199,8 @@ export default function App() {
     });
     setEditingInstallmentPlanId(null);setInstallmentForm({description:'',totalAmount:'',count:'2',firstDate:today(),category:'Insumo',paymentMode:'Cartão'});await refresh();setNotice(oldPlan?'Parcelamento atualizado.':'Parcelamento criado e parcelas adicionadas às saídas.');
   };
-  const startEditInstallmentPlan=(p:Row)=>{const rows=expenses.filter(e=>e.installmentPlanId===p.id);if(rows.some(e=>e.status==='paid')){setNotice('Este parcelamento possui parcelas pagas. Edite o pagamento individual sem alterar o plano.');return}setEditingInstallmentPlanId(p.id);setEditingExpenseId(null);setEditingSaleId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:p.description,amount:moneyInput(p.totalAmount),date:p.purchaseDate||p.firstDate,category:p.category||'Insumo',paymentMode:'Cartão de crédito',status:'pending',notes:p.notes||'',productId:'',quantity:'1',customer:'',cardName:p.cardName||'',installmentCount:String(p.installmentCount),firstDate:p.firstDate,expenseClass:p.expenseClass||'Essencial'});setTab('movements');setMovementModalOpen(true)};
-  const deleteInstallmentPlan=async(p:Row)=>{if(!window.confirm('Excluir o parcelamento e todas as parcelas lançadas nas saídas?'))return;const rows=expenses.filter(e=>e.installmentPlanId===p.id);await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{for(const row of rows){await db.expenses.delete(row.id);await db.ledger.where('expenseId').equals(row.id).delete();}await db.installmentPlans.delete(p.id)});await refresh();setNotice('Parcelamento e parcelas excluídos.')};
+  const startEditInstallmentPlan=(p:Row)=>{setEditingInstallmentPlanId(p.id);setEditingExpenseId(null);setEditingSaleId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:p.description,amount:moneyInput(p.totalAmount),unitPrice:'',date:p.purchaseDate||p.firstDate,category:p.category||'Insumo',paymentMode:'Cartão de crédito',status:'pending',notes:p.notes||'',productId:'',quantity:'1',customer:'',cardName:p.cardName||'',installmentCount:String(p.installmentCount),firstDate:p.firstDate,expenseClass:p.expenseClass||'Essencial'});setTab('movements');setMovementModalOpen(true)};
+  const deleteInstallmentPlan=async(p:Row)=>{if(!window.confirm('Excluir o parcelamento e todas as suas parcelas, inclusive as já marcadas como pagas?'))return;await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{const rows=(await db.expenses.toArray()).filter(e=>e.installmentPlanId===p.id);for(const row of rows){await db.expenses.delete(row.id);await db.ledger.where('expenseId').equals(row.id).delete();}await db.installmentPlans.delete(p.id)});if(editingInstallmentPlanId===p.id)closeMovementModal();await refresh();setNotice('Parcelamento e todas as parcelas excluídos.')};
   const useProvision=async()=>{
     const amount=num(provisionForm.amount),available=provisions.filter(p=>p.kind===provisionForm.kind&&p.status==='reserved').reduce((s,p)=>s+p.amount,0);
     if(amount<=0||amount>available){setNotice('O valor precisa ser positivo e não pode superar o saldo reservado.');return}
@@ -209,8 +246,8 @@ export default function App() {
     });
     await refresh();setNotice('Provisão excluída.');
   };
-  const editMovement=(movement:Row)=>{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)startEditSale(sale)}else if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense)startEditExpense(expense)}else if(movement.type==='income'){setEditingLedgerId(movement.id);setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setMovementForm({type:'income',description:movement.description,amount:moneyInput(movement.amount),date:movement.date||today(),category:'Insumo',paymentMode:movement.paymentMode||'Pix',status:movement.status||'received',notes:movement.notes||'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'1',firstDate:movement.date||today(),expenseClass:'Essencial'});setTab('movements');setMovementModalOpen(true)}};
-  const deleteMovement=(movement:Row)=>{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)deleteSale(sale)}else if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense?.installmentPlanId){const plan=installmentPlans.find(p=>p.id===expense.installmentPlanId);if(plan)deleteInstallmentPlan(plan)}else if(expense)deleteExpense(expense)}else if(movement.type==='income'){if(!window.confirm('Excluir esta receita?'))return;void db.ledger.delete(movement.id).then(async()=>{await refresh();setNotice('Receita excluída.')})}};
+  const editMovement=(movement:Row)=>{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)startEditSale(sale)}else if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense)startEditExpense(expense)}else if(movement.type==='income'){setEditingLedgerId(movement.id);setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setMovementForm({type:'income',description:movement.description,amount:moneyInput(movement.amount),unitPrice:'',date:movement.date||today(),category:'Insumo',paymentMode:movement.paymentMode||'Pix',status:movement.status||'received',notes:movement.notes||'',productId:'',quantity:'1',customer:movement.customer||'',cardName:'',installmentCount:'1',firstDate:movement.date||today(),expenseClass:'Essencial'});setTab('movements');setMovementModalOpen(true)}};
+  const deleteMovement=async(movement:Row)=>{try{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)await deleteSale(sale);return}if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense)await deleteExpense(expense);return}if(!window.confirm('Excluir esta receita?'))return;await db.ledger.delete(movement.id);await refresh();setNotice('Receita excluída.')}catch(error){setNotice(error instanceof Error?error.message:'Não foi possível excluir esta movimentação.')}};
   const openNewMovement=()=>{setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'2',firstDate:today(),expenseClass:'Essencial'});setMovementModalOpen(true)};
   const closeMovementModal=()=>{setMovementModalOpen(false);setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null)};
   const saveUnifiedMovement=async()=>{
@@ -274,7 +311,7 @@ export default function App() {
     await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.update(e.id,{status:next});const movement=await db.ledger.where('expenseId').equals(e.id).first();if(movement)await db.ledger.update(movement.id,{status:next})});
     await refresh();setNotice(next==='paid'?'Parcela marcada como paga.':'Parcela marcada como pendente.');
   };
-  const remove=async(table:string,id:string)=>{if(!window.confirm('Excluir este registro?'))return;await db.table(table).delete(id);await refresh();setNotice('Registro excluído.')};
+  const remove=async(table:string,id:string)=>{try{if(table==='pricedProducts'&&sales.some(sale=>sale.productId===id)){setNotice('Este produto possui vendas vinculadas. Exclua ou desvincule as vendas antes de excluir o orçamento.');return}if(!window.confirm('Excluir este registro?'))return;await db.table(table).delete(id);if(table==='filaments'&&editingFilament?.id===id){setEditingFilament(null);setFilamentForm({color:'',material:'PLA',brand:'',price:'',weight:'1000'})}if(table==='pricedProducts'&&editingProductId===id){setEditingProductId(null);setResult(null)}await refresh();setNotice('Registro excluído.')}catch(error){setNotice(error instanceof Error?error.message:'Não foi possível excluir este registro.')}};
   const totalIncome=ledger.filter(x=>x.type==='income'&&x.status!=='cancelled').reduce((s,x)=>s+x.amount,0);
   const totalExpense=ledger.filter(x=>x.type==='expense'&&x.status!=='cancelled').reduce((s,x)=>s+x.amount,0);
   const provisionBalance=provisions.filter(p=>p.status==='reserved').reduce((s,p)=>s+p.amount,0);
