@@ -121,7 +121,7 @@ export default function App() {
     });
     setEditingSaleId(null);setSaleForm({productId:'',date:today(),quantity:'1',unitPrice:'',paymentMode:'Pix',customer:'',status:'received',notes:''});await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisões geradas.');
   };
-  const startEditSale=(s:Row)=>{setEditingSaleId(s.id);setSaleForm({productId:s.productId,date:s.date,quantity:String(s.quantity),unitPrice:String(s.unitPrice),paymentMode:s.paymentMode||'Pix',customer:s.customer||'',status:s.status||'received',notes:s.notes||''});setTab('sales')};
+  const startEditSale=(s:Row)=>{if(provisions.some(p=>p.saleId===s.id&&p.status==='used')){setNotice('Esta venda possui provisões utilizadas e não pode ser editada.');return}setEditingSaleId(s.id);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'income',description:'Venda: '+s.productName,amount:moneyInput(s.total),date:s.date,category:'Insumo',paymentMode:s.paymentMode||'Pix',status:s.status||'received',notes:s.notes||'',productId:s.productId,quantity:String(s.quantity),customer:s.customer||'',cardName:'',installmentCount:'1',firstDate:s.date});setTab('movements');setMovementModalOpen(true)};
   const deleteSale=async(s:Row)=>{if(provisions.some(p=>p.saleId===s.id&&p.status==='used')){setNotice('Esta venda já possui provisões utilizadas. Não é possível excluí-la sem comprometer o histórico dessas despesas.');return}if(!window.confirm('Excluir a venda, sua entrada e as provisões relacionadas?'))return;await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.delete(s.id);await db.ledger.where('linkedSaleId').equals(s.id).delete();await db.operatingProvisions.where('saleId').equals(s.id).delete()});await refresh();setNotice('Venda excluída.')};
   const addExpense=async()=>{
     const amount=num(expenseForm.amount);if(!expenseForm.description.trim()||amount<=0){setNotice('Informe descrição e valor válidos.');return}
@@ -134,7 +134,7 @@ export default function App() {
     });
     setEditingExpenseId(null);await refresh();setExpenseForm({description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:''});setNotice(existing?'Saída atualizada.':'Saída registrada.');
   };
-  const startEditExpense=(e:Row)=>{if(e.provisionUse){setNotice('Esse lançamento é uma utilização de provisão. Edite-o pela aba Despesas operacionais para manter o saldo reservado correto.');setTab('provisions');return}setEditingExpenseId(e.id);setExpenseForm({description:e.description,amount:moneyInput(e.amount),date:e.date,category:e.category||'Insumo',paymentMode:e.paymentMode||'Pix',status:e.status||'paid',notes:e.notes||''});setTab('expenses')};
+  const startEditExpense=(e:Row)=>{if(e.provisionUse){setNotice('Esse lançamento é uma utilização de provisão. Edite-o pela aba Despesas operacionais para manter o saldo reservado correto.');setTab('provisions');return}if(e.installmentPlanId){const plan=installmentPlans.find(p=>p.id===e.installmentPlanId);if(plan){startEditInstallmentPlan(plan);return}}setEditingExpenseId(e.id);setEditingSaleId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:e.description,amount:moneyInput(e.amount),date:e.date,category:e.category||'Insumo',paymentMode:e.paymentMode||'Pix',status:e.status||'paid',notes:e.notes||'',productId:'',quantity:'1',customer:'',cardName:e.cardName||'',installmentCount:'1',firstDate:e.date});setTab('movements');setMovementModalOpen(true)};
   const deleteExpense=async(e:Row)=>{if(e.provisionUse){setNotice('Exclua essa utilização pela aba Despesas operacionais para devolver o valor à provisão.');setTab('provisions');return}if(!window.confirm('Excluir esta saída?'))return;await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.delete(e.id);await db.ledger.where('expenseId').equals(e.id).delete()});await refresh();setNotice('Saída excluída.')};
   const saveInstallmentPlan=async()=>{
     const total=num(installmentForm.totalAmount),count=num(installmentForm.count);
@@ -154,7 +154,7 @@ export default function App() {
     });
     setEditingInstallmentPlanId(null);setInstallmentForm({description:'',totalAmount:'',count:'2',firstDate:today(),category:'Insumo',paymentMode:'Cartão'});await refresh();setNotice(oldPlan?'Parcelamento atualizado.':'Parcelamento criado e parcelas adicionadas às saídas.');
   };
-  const startEditInstallmentPlan=(p:Row)=>{setEditingInstallmentPlanId(p.id);setInstallmentForm({description:p.description,totalAmount:moneyInput(p.totalAmount),count:String(p.installmentCount),firstDate:p.firstDate,category:p.category,paymentMode:p.paymentMode});setTab('expenses')};
+  const startEditInstallmentPlan=(p:Row)=>{const rows=expenses.filter(e=>e.installmentPlanId===p.id);if(rows.some(e=>e.status==='paid')){setNotice('Este parcelamento possui parcelas pagas. Edite o pagamento individual sem alterar o plano.');return}setEditingInstallmentPlanId(p.id);setEditingExpenseId(null);setEditingSaleId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:p.description,amount:moneyInput(p.totalAmount),date:p.purchaseDate||p.firstDate,category:p.category||'Insumo',paymentMode:'Cartão de crédito',status:'pending',notes:p.notes||'',productId:'',quantity:'1',customer:'',cardName:p.cardName||'',installmentCount:String(p.installmentCount),firstDate:p.firstDate});setTab('movements');setMovementModalOpen(true)};
   const deleteInstallmentPlan=async(p:Row)=>{if(!window.confirm('Excluir o parcelamento e todas as parcelas lançadas nas saídas?'))return;const rows=expenses.filter(e=>e.installmentPlanId===p.id);await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{for(const row of rows){await db.expenses.delete(row.id);await db.ledger.where('expenseId').equals(row.id).delete();}await db.installmentPlans.delete(p.id)});await refresh();setNotice('Parcelamento e parcelas excluídos.')};
   const useProvision=async()=>{
     const amount=num(provisionForm.amount),available=provisions.filter(p=>p.kind===provisionForm.kind&&p.status==='reserved').reduce((s,p)=>s+p.amount,0);
@@ -201,8 +201,71 @@ export default function App() {
     });
     await refresh();setNotice('Provisão excluída.');
   };
-  const editMovement=(movement:Row)=>{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)startEditSale(sale)}else if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense)startEditExpense(expense)}};
-  const deleteMovement=(movement:Row)=>{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)deleteSale(sale)}else if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense)deleteExpense(expense)}};
+  const editMovement=(movement:Row)=>{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)startEditSale(sale)}else if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense)startEditExpense(expense)}else if(movement.type==='income'){setEditingLedgerId(movement.id);setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setMovementForm({type:'income',description:movement.description,amount:moneyInput(movement.amount),date:movement.date||today(),category:'Insumo',paymentMode:movement.paymentMode||'Pix',status:movement.status||'received',notes:movement.notes||'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'1',firstDate:movement.date||today()});setTab('movements');setMovementModalOpen(true)}};
+  const deleteMovement=(movement:Row)=>{if(movement.linkedSaleId){const sale=sales.find(x=>x.id===movement.linkedSaleId);if(sale)deleteSale(sale)}else if(movement.expenseId){const expense=expenses.find(x=>x.id===movement.expenseId);if(expense?.installmentPlanId){const plan=installmentPlans.find(p=>p.id===expense.installmentPlanId);if(plan)deleteInstallmentPlan(plan)}else if(expense)deleteExpense(expense)}else if(movement.type==='income'){if(!window.confirm('Excluir esta receita?'))return;void db.ledger.delete(movement.id).then(async()=>{await refresh();setNotice('Receita excluída.')})}};
+  const openNewMovement=()=>{setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'2',firstDate:today()});setMovementModalOpen(true)};
+  const closeMovementModal=()=>{setMovementModalOpen(false);setEditingSaleId(null);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null)};
+  const saveUnifiedMovement=async()=>{
+    const form=movementForm,amount=num(form.amount),description=form.description.trim();
+    if(!description){setNotice('Informe a descrição da movimentação.');return}
+    if(amount<=0){setNotice('Informe um valor maior que zero.');return}
+    if(form.type==='income'){
+      if(editingExpenseId||editingInstallmentPlanId){setNotice('Não é possível transformar uma despesa existente em receita. Cancele a edição e registre uma nova movimentação.');return}
+      if(form.productId){
+        const product=products.find(p=>p.id===form.productId),quantity=Math.floor(num(form.quantity));
+        if(!product||quantity<1){setNotice('Selecione um produto precificado e informe uma quantidade válida.');return}
+        if(editingLedgerId){setNotice('Uma receita manual não pode ser convertida em venda de produto durante a edição.');return}
+        const existing=editingSaleId?sales.find(x=>x.id===editingSaleId):undefined;
+        if(existing&&provisions.some(p=>p.saleId===existing.id&&p.status==='used')){setNotice('Esta venda possui provisões utilizadas e não pode ser editada.');return}
+        const id=existing?.id||uid(),unit=product.result,unitPrice=amount/quantity,quotedQuantity=Math.max(1,Number(product.input?.quantity)||1);
+        const directCostTotal=Number(unit.directProductionCost??((unit.totalProductionCost??unit.productionCostPerPiece*quotedQuantity)-(unit.indirectOperatingCost||0)));
+        const directCostPerPiece=directCostTotal/quotedQuantity;
+        const platformFee=Number(product.input?.platformFixedFeePerOrder||0);
+        const platformRate=Number(product.input?.platformPercent||0),taxRate=Number(product.input?.taxPercent||0);
+        const sale={id,productId:product.id,productName:product.name,date:form.date,quantity,unitPrice,total:amount,customer:form.customer,paymentMode:form.paymentMode,status:form.status,notes:form.notes,costPerPiece:directCostPerPiece,netProfitPerPiece:unitPrice-directCostPerPiece-platformFee/quantity-unitPrice*(platformRate+taxRate),maintenancePerPiece:Number(unit.maintenanceProvisionPerPiece||0),indirectPerPiece:0,quoteSnapshot:unit};
+        const oldIncome=ledger.find(x=>x.linkedSaleId===id);
+        const income={id:oldIncome?.id||uid(),type:'income',description:'Venda: '+product.name,date:form.date,amount,status:form.status,paymentMode:form.paymentMode,linkedSaleId:id};
+        const generated=[{id:uid(),saleId:id,kind:'Manutenção',amount:Number(unit.maintenanceProvisionPerPiece||0)*quantity,status:'reserved',date:form.date,description:'Provisão de manutenção da venda '+product.name}].filter(x=>x.amount>0);
+        await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.put(sale);await db.ledger.put(income);if(existing)await db.operatingProvisions.where('saleId').equals(id).delete();await db.operatingProvisions.bulkAdd(generated)});
+        await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisão de manutenção gerada.');closeMovementModal();return;
+      }
+      if(editingSaleId){setNotice('Mantenha o produto vinculado ou cancele esta edição para registrar uma receita avulsa.');return}
+      const old=editingLedgerId?ledger.find(x=>x.id===editingLedgerId):undefined;
+      const row={...old,id:editingLedgerId||uid(),type:'income',description,date:form.date,amount,status:form.status,paymentMode:form.paymentMode,notes:form.notes};
+      await db.ledger.put(row);await refresh();setNotice(old?'Receita atualizada.':'Receita registrada.');closeMovementModal();return;
+    }
+    if(editingSaleId||editingLedgerId){setNotice('Não é possível transformar uma receita existente em despesa durante a edição. Cancele e registre uma nova movimentação.');return}
+    if(form.paymentMode==='Cartão de crédito'){
+      if(editingExpenseId){setNotice('Para transformar uma saída simples em parcelamento, exclua a saída e registre-a novamente como cartão de crédito.');return}
+      let schedule;try{schedule=buildInstallmentSchedule(amount,Math.floor(num(form.installmentCount)),form.firstDate)}catch(err){setNotice(err instanceof Error?err.message:'Dados do parcelamento inválidos.');return}
+      const oldPlan=editingInstallmentPlanId?installmentPlans.find(p=>p.id===editingInstallmentPlanId):undefined;
+      const planId=oldPlan?.id||uid(),oldRows=oldPlan?expenses.filter(e=>e.installmentPlanId===planId):[];
+      if(oldPlan&&oldRows.some(e=>e.status==='paid')){setNotice('Este parcelamento possui parcelas pagas. Não é possível alterar o plano completo.');return}
+      const existingByNumber=new Map(oldRows.map(e=>[e.installmentNumber,e]));
+      const nextRows=schedule.map(part=>{const old=existingByNumber.get(part.installmentNumber);return {id:old?.id||uid(),description,amount:part.amount,date:part.date,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),status:old?.status||'pending',notes:form.notes,purchaseDate:form.date,installmentPlanId:planId,installmentNumber:part.installmentNumber,installmentCount:part.installmentCount,installmentTotalAmount:amount}});
+      const plan={id:planId,description,totalAmount:amount,installmentCount:schedule.length,purchaseDate:form.date,firstDate:form.firstDate,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),notes:form.notes,createdAt:oldPlan?.createdAt||new Date().toISOString()};
+      await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{
+        await db.installmentPlans.put(plan);const keep=new Set(nextRows.map(row=>row.id));
+        for(const old of oldRows){if(!keep.has(old.id)){await db.expenses.delete(old.id);await db.ledger.where('expenseId').equals(old.id).delete();}}
+        for(const row of nextRows){await db.expenses.put(row);const oldMovement=await db.ledger.where('expenseId').equals(row.id).first();await db.ledger.put({id:oldMovement?.id||uid(),type:'expense',description:row.description,date:row.date,amount:row.amount,status:row.status,paymentMode:row.paymentMode,expenseId:row.id,installmentPlanId:planId,cardName:row.cardName});}
+      });
+      await refresh();setNotice(oldPlan?'Parcelamento atualizado.':'Compra no crédito registrada e parcelas lançadas nas saídas.');closeMovementModal();return;
+    }
+    if(editingInstallmentPlanId){setNotice('Um parcelamento existente não pode ser convertido em saída à vista. Exclua o plano e registre a nova movimentação.');return}
+    const existing=editingExpenseId?await db.expenses.get(editingExpenseId):undefined,id=existing?.id||uid();
+    const row={...existing,id,description,amount,date:form.date,category:form.category,paymentMode:form.paymentMode,status:form.status,notes:form.notes};
+    const oldMovement=ledger.find(x=>x.expenseId===id);
+    await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.put(row);await db.ledger.put({id:oldMovement?.id||uid(),type:'expense',description,date:form.date,amount,status:form.status,paymentMode:form.paymentMode,expenseId:id})});
+    await refresh();setNotice(existing?'Saída atualizada.':'Saída registrada.');closeMovementModal();
+  };
+  const setMovementType=(type:'income'|'expense')=>setMovementForm(form=>({...form,type,status:type==='income'?'received':'paid',paymentMode:type==='income'?'Pix':'Pix',productId:type==='income'?form.productId:''}));
+  const setMovementPayment=(paymentMode:string)=>setMovementForm(form=>({...form,paymentMode,status:paymentMode==='Cartão de crédito'?'pending':form.status,installmentCount:form.installmentCount||'2'}));
+  const changeInstallmentStatus=async(e:Row)=>{
+    if(!e.installmentPlanId){return}
+    const next=e.status==='paid'?'pending':'paid';
+    await db.transaction('rw',db.expenses,db.ledger,async()=>{await db.expenses.update(e.id,{status:next});const movement=await db.ledger.where('expenseId').equals(e.id).first();if(movement)await db.ledger.update(movement.id,{status:next})});
+    await refresh();setNotice(next==='paid'?'Parcela marcada como paga.':'Parcela marcada como pendente.');
+  };
   const remove=async(table:string,id:string)=>{if(!window.confirm('Excluir este registro?'))return;await db.table(table).delete(id);await refresh();setNotice('Registro excluído.')};
   const totalIncome=ledger.filter(x=>x.type==='income'&&x.status!=='cancelled').reduce((s,x)=>s+x.amount,0);
   const totalExpense=ledger.filter(x=>x.type==='expense'&&x.status!=='cancelled').reduce((s,x)=>s+x.amount,0);
