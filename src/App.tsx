@@ -30,6 +30,8 @@ class MaisUmDB extends Dexie {
 const db = new MaisUmDB();
 const uid = () => crypto.randomUUID();
 const today = () => new Date().toISOString().slice(0,10);
+const currentMonth = () => { const date=new Date(); return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`; };
+const shiftMonth = (month:string,delta:number) => { const [year,monthNumber]=month.split('-').map(Number); const date=new Date(year,monthNumber-1+delta,1); return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`; };
 const brl = (v:number) => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(v || 0);
 const num = (v:string|number) => { if(typeof v==='number') return v; const raw=String(v).trim().replace(/\s/g,''); if(!raw) return 0; const comma=raw.lastIndexOf(','),dot=raw.lastIndexOf('.'); const normalized=comma>=0&&dot>=0?(comma>dot?raw.replace(/\./g,'').replace(',','.'):raw.replace(/,/g,'')):raw.replace(',','.'); const parsed=Number(normalized); return Number.isFinite(parsed)?parsed:0; };
 const moneyInput = (v:number) => String(v ?? 0).replace('.',',');
@@ -84,6 +86,8 @@ export default function App() {
   const [expenseForm,setExpenseForm]=useState({description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'',notes:''});
   const [provisionForm,setProvisionForm]=useState({amount:'',date:today(),description:'',expenseId:''});
   const [query,setQuery]=useState('');
+  const [incomeMonth,setIncomeMonth]=useState(currentMonth);
+  const [expenseMonth,setExpenseMonth]=useState(currentMonth);
   const [movementModalOpen,setMovementModalOpen]=useState(false);
   const [editingLedgerId,setEditingLedgerId]=useState<string|null>(null);
   const [movementForm,setMovementForm]=useState({type:'expense',description:'',amount:'',unitPrice:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'',notes:'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'2',firstDate:today()});
@@ -95,7 +99,11 @@ export default function App() {
     if(cleanExpenses.some((row:Row,i:number)=>JSON.stringify(row)!==JSON.stringify(e[i])))await db.expenses.bulkPut(cleanExpenses);
     if(cleanLedger.some((row:Row,i:number)=>JSON.stringify(row)!==JSON.stringify(l[i])))await db.ledger.bulkPut(cleanLedger);
     if(cleanPlans.some((row:Row,i:number)=>JSON.stringify(row)!==JSON.stringify(ip[i])))await db.installmentPlans.bulkPut(cleanPlans);
-    const maintenanceProvisions=o.filter((row:Row)=>row.kind==='Manutenção');
+    const openingProvisionId='maintenance-opening-balance';
+    const openingProvision:Row={id:openingProvisionId,kind:'Manutenção',amount:30*0.94,status:'reserved',date:today(),description:'Saldo inicial — 30 horas já impressas',openingBalance:true};
+    if(!o.some((row:Row)=>row.id===openingProvisionId||row.openingBalance===true))await db.operatingProvisions.add(openingProvision);
+    const allProvisions=o.some((row:Row)=>row.id===openingProvisionId||row.openingBalance===true)?o:[...o,openingProvision];
+    const maintenanceProvisions=allProvisions.filter((row:Row)=>row.kind==='Manutenção');
     const nextSettings={...defaultSettings,...(st?.value||{}),maintenanceReservePerPrintHour:0.94};
     if(!st||Number(st.value?.maintenanceReservePerPrintHour)!==0.94)await db.settings.put({id:'pricing',key:'pricing',value:nextSettings});
     const normalizedProducts=p.map((product:Row)=>{const quotedQuantity=Math.max(1,Number(product.input?.quantity)||1);const maintenancePerPiece=Number(product.input?.printTime?parsePrintTimeToHours(product.input.printTime)*0.94/quotedQuantity:product.result?.maintenanceProvisionPerPiece??0);const maintenanceProvision=maintenancePerPiece*quotedQuantity;const suggestedTotal=Number(product.result?.suggestedSalePriceForOrder??(Number(product.result?.suggestedSalePricePerPiece||0)*quotedQuantity));const netProfitForOrder=suggestedTotal-maintenanceProvision;return {...product,result:{...product.result,maintenanceProvision,maintenanceProvisionPerPiece:maintenancePerPiece,totalOperatingProvisionPerPiece:maintenancePerPiece,netProfitForOrder,netProfitPerPiece:netProfitForOrder/quotedQuantity,effectiveProfitMargin:suggestedTotal?netProfitForOrder/suggestedTotal:0}};});
@@ -243,6 +251,7 @@ export default function App() {
     await refresh();setNotice('Utilização da reserva de manutenção registrada e saldo atualizado.');
   };
   const editProvision=async(p:Row)=>{
+    if(p.openingBalance){setNotice('O saldo inicial representa as 30 horas já impressas e não pode ser editado.');return}
     const value=window.prompt('Novo valor da provisão (R$):',moneyInput(p.amount));if(value===null)return;
     const amount=num(value);if(amount<=0){setNotice('Informe um valor maior que zero.');return}
     const description=window.prompt('Descrição:',p.description||'');if(description===null)return;
@@ -263,6 +272,7 @@ export default function App() {
     await refresh();setNotice('Provisão atualizada.');
   };
   const deleteProvision=async(p:Row)=>{
+    if(p.openingBalance){setNotice('O saldo inicial representa as 30 horas já impressas e não pode ser excluído.');return}
     if(!window.confirm('Excluir este registro de provisão?'))return;
     await db.transaction('rw',db.operatingProvisions,db.expenses,db.ledger,async()=>{
       if(p.status==='used'&&p.sourceProvisionId){const source=await db.operatingProvisions.get(p.sourceProvisionId);if(source)await db.operatingProvisions.update(source.id,{amount:source.amount+p.amount,status:'reserved'});}
@@ -387,9 +397,9 @@ export default function App() {
   const profitSharing=useMemo(()=>calculateProfitSharing([
     ...sales.filter(sale=>sale.status!=='cancelled').map(sale=>({type:'income' as const,date:String(sale.date||''),amount:(Number(sale.unitPrice||0)-Number(sale.maintenancePerPiece||0))*Number(sale.quantity||0),status:sale.status})),
     ...ledger.filter(row=>row.type==='income'&&!row.linkedSaleId).map(row=>({type:'income' as const,date:String(row.date||''),amount:Number(row.amount||0),status:row.status})),
-    ...ledger.filter(row=>row.type==='expense').map(row=>({type:'expense' as const,date:String(row.date||''),amount:Number(row.amount||0),paymentMode:row.paymentMode,status:row.status})),
-  ]),[sales,ledger]);
-  const patrimony=profitSharing.companyAccumulated;
+    ...expenses.map(row=>({type:'expense' as const,date:String(row.date||''),amount:Number(row.amount||0),paymentMode:row.paymentMode,status:row.status})),
+  ]),[sales,ledger,expenses]);
+const patrimony=profitSharing.companyAccumulated;
   const cashBalance=profitSharing.cashBalance;
   const monthlyAllocation=profitSharing.months;
   const monthlyReport=useMemo(()=>{
@@ -416,10 +426,16 @@ export default function App() {
     return Object.entries(grouped).sort(([a],[b])=>b.localeCompare(a)).map(([month,values])=>({month,...values,items:values.items.sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))}));
   },[ledger]);
   const monthlyPatrimonyReport=useMemo(()=>{
-    const months=Array.from(new Set([...monthlyReport.map(row=>row.month),...monthlyAllocation.map(row=>row.month)])).sort();
-    return months.map(month=>{const movement=monthlyReport.find(row=>row.month===month)||{income:0,expense:0,balance:0};const allocation=monthlyAllocation.find(row=>row.month===month)||{operatingResult:0,myShare:0,partnerShare:0,companyShare:0,cashExpenses:0,cashBalance:0};return {month,...movement,...allocation};});
-  },[monthlyReport,monthlyAllocation]);
-  const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'sales',label:'Receitas'},{key:'expenses',label:'Despesas'},{key:'patrimony',label:'Patrimônio'},{key:'pricing',label:'Precificar'},{key:'products',label:'Produtos precificados'},{key:'provisions',label:'Manutenção'},{key:'filaments',label:'Filamentos'},{key:'settings',label:'Configurações'}];
+     const months=Array.from(new Set([...monthlyReport.map(row=>row.month),...monthlyAllocation.map(row=>row.month)])).sort();
+     return months.map(month=>{const movement=monthlyReport.find(row=>row.month===month)||{income:0,expense:0,balance:0};const allocation=monthlyAllocation.find(row=>row.month===month)||{operatingResult:0,myShare:0,partnerShare:0,companyShare:0,companyAccumulated:0,companyExpenses:0,cashExpenses:0,cashBalance:0};return {month,...movement,...allocation};});
+   },[monthlyReport,monthlyAllocation]);
+   const currentMonthKey=currentMonth();
+   const selectedIncomeGroup=monthlyIncomeGroups.find(group=>group.month===incomeMonth);
+   const selectedExpenseGroup=monthlyExpenseGroups.find(group=>group.month===expenseMonth);
+   const latestIncomeMonth=monthlyIncomeGroups.reduce((latest,group)=>group.month>latest?group.month:latest,currentMonthKey);
+   const latestExpenseMonth=monthlyExpenseGroups.reduce((latest,group)=>group.month>latest?group.month:latest,currentMonthKey);
+   const monthlyChartMaximum=Math.max(1,...monthlyReport.flatMap(row=>[row.income,row.expense]));
+const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'sales',label:'Receitas'},{key:'expenses',label:'Despesas'},{key:'patrimony',label:'Patrimônio'},{key:'pricing',label:'Precificar'},{key:'products',label:'Produtos precificados'},{key:'provisions',label:'Manutenção'},{key:'filaments',label:'Filamentos'},{key:'settings',label:'Configurações'}];
   if(!ready)return <div className="loading">Carregando MaisUm3D…</div>;
   return <div className="app"><aside className="sidebar"><div className="brand"><b>MaisUm<span>3D</span></b><small>GESTÃO DE IMPRESSÃO 3D</small></div><nav>{tabs.map(t=><button key={t.key} className={tab===t.key?'active':''} onClick={()=>setTab(t.key)}>{t.label}</button>)}</nav><footer>Dados salvos neste dispositivo</footer></aside><main><header><div><small>MAISUM3D / GESTÃO</small><h1>{tabs.find(t=>t.key===tab)?.label}</h1></div><button className="secondary" onClick={async()=>{const data={app:'MaisUm3D',schemaVersion:2,exportedAt:new Date().toISOString(),tables:{filaments:await db.filaments.toArray(),pricedProducts:await db.pricedProducts.toArray(),productSales:await db.productSales.toArray(),expenses:await db.expenses.toArray(),installmentPlans:await db.installmentPlans.toArray(),operatingProvisions:await db.operatingProvisions.toArray(),ledger:await db.ledger.toArray(),settings:await db.settings.toArray()}};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='maisum3d-backup.json';a.click();URL.revokeObjectURL(a.href)}}>Exportar JSON</button><label className="secondary upload">Importar JSON<input type="file" accept="application/json" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;try{
   const data=JSON.parse(await file.text());
@@ -441,25 +457,43 @@ export default function App() {
 }catch(err){setNotice(err instanceof Error?err.message:'Falha ao importar backup.')}e.target.value=''}}/></label></header>
   {notice&&<div className="notice" role="status">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
    {tab==='dashboard'&&<>
-     <section className="stats"><Stat label="Receitas registradas" value={brl(totalIncome)}/><Stat label="Despesas registradas" value={brl(totalExpense)}/><Stat label="Lucro líquido das vendas" value={brl(netProfit)}/><Stat label="Reserva de manutenção" value={brl(provisionBalance)}/><Stat label="Patrimônio da empresa" value={brl(patrimony)}/><Stat label="Saldo em caixa" value={brl(cashBalance)}/></section>
-     <section className="panel"><h2>Atalhos</h2><div className="quick">{tabs.slice(1).map(t=><button key={t.key} onClick={()=>setTab(t.key)}>{t.label} →</button>)}</div></section>
-   </>}
+      <section className="stats"><Stat label="Receitas registradas" value={brl(totalIncome)}/><Stat label="Despesas registradas" value={brl(totalExpense)}/><Stat label="Lucro líquido das vendas" value={brl(netProfit)}/><Stat label="Reserva de manutenção" value={brl(provisionBalance)}/><Stat label="Patrimônio da empresa" value={brl(patrimony)}/><Stat label="Saldo em caixa" value={brl(cashBalance)}/></section>
+      <section className="panel">
+        <h2>Relatório mensal</h2>
+        {monthlyReport.length?<>
+          <div className="monthly-chart">
+            {monthlyReport.map(row=><div className="month-column" key={row.month}>
+              <div className="month-bars">
+                <div className="month-bar income-bar" style={{height:`${Math.max(2,Math.max(0,row.income)/monthlyChartMaximum*100)}%`}} title={`Receitas: ${brl(row.income)}`}/>
+                <div className="month-bar expense-bar" style={{height:`${Math.max(2,Math.max(0,row.expense)/monthlyChartMaximum*100)}%`}} title={`Despesas: ${brl(row.expense)}`}/>
+              </div>
+              <small>{new Date(row.month+'-01T12:00:00').toLocaleDateString('pt-BR',{month:'short'})}</small>
+            </div>)}
+          </div>
+          <div className="chart-legend"><span><i className="legend-income"/>Receitas</span><span><i className="legend-expense"/>Despesas</span></div>
+          <div className="table-scroll"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Despesas</th><th>Saldo do mês</th></tr></thead><tbody>
+            {monthlyReport.map(row=><tr key={row.month}><td>{monthLabel(row.month)}</td><td>{brl(row.income)}</td><td>{brl(row.expense)}</td><td>{brl(row.balance)}</td></tr>)}
+          </tbody></table></div>
+        </>:<p className="muted">Nenhuma movimentação registrada.</p>}
+      </section>
+      <section className="panel"><h2>Atalhos</h2><div className="quick">{tabs.slice(1).map(t=><button key={t.key} onClick={()=>setTab(t.key)}>{t.label} →</button>)}</div></section>
+    </>}
    {tab==='patrimony'&&<>
      <section className="stats"><Stat label="Patrimônio acumulado da empresa" value={brl(patrimony)}/><Stat label="Saldo em caixa" value={brl(cashBalance)}/></section>
      <section className="panel">
-       <h2>Divisão dos resultados</h2>
-       <p className="muted">O lucro líquido das vendas (valor vendido menos somente a reserva de manutenção de R$ 0,94 por hora de impressão), somado às receitas avulsas, é dividido em três partes iguais: 1/3 para cada participante e 1/3 para a empresa. As despesas são pagas pela empresa e não reduzem a divisão.</p>
-       <div className="stats"><Stat label="1ª parte (1/3)" value={brl(profitSharing.myAccumulated)}/><Stat label="2ª parte (1/3)" value={brl(profitSharing.partnerAccumulated)}/><Stat label="Empresa (1/3)" value={brl(profitSharing.companyAccumulated)}/></div>
-     </section>
-     <section className="panel">
+        <h2>Divisão dos resultados</h2>
+        <p className="muted">O lucro líquido das vendas (valor vendido menos somente a reserva de manutenção de R$ 0,94 por hora de impressão), somado às receitas avulsas, é dividido em três partes iguais. As despesas são pagas pela empresa e não alteram essa divisão. O patrimônio histórico da empresa corresponde ao 1/3 acumulado da empresa menos todas as despesas registradas.</p>
+        <div className="stats"><Stat label="1/3" value={brl(profitSharing.myAccumulated)}/><Stat label="1/3" value={brl(profitSharing.partnerAccumulated)}/><Stat label="1/3 da empresa" value={brl(profitSharing.companyShareAccumulated)}/></div>
+      </section>
+      <section className="panel">
        <h2>Saldo em caixa</h2>
        <div className="stats"><Stat label="Despesas pagas com Saldo em caixa" value={brl(profitSharing.cashExpensesAccumulated)}/><Stat label="Saldo disponível" value={brl(cashBalance)}/></div>
        <p className="muted">O saldo começa em R$ 0,00, aumenta com 1/3 do resultado mensal e diminui quando uma despesa é registrada com a forma de pagamento “Saldo em caixa”.</p>
      </section>
      <section className="panel">
        <h2>Resumo mensal</h2>
-       <div className="table-scroll"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Despesas</th><th>Saldo</th><th>Resultado da divisão</th><th>1ª parte</th><th>2ª parte</th><th>Empresa</th><th>Gastos do caixa</th><th>Caixa acumulado</th></tr></thead>
-       <tbody>{monthlyPatrimonyReport.map(row=><tr key={row.month}><td>{monthLabel(row.month)}</td><td>{brl(row.income)}</td><td>{brl(row.expense)}</td><td>{brl(row.balance)}</td><td>{brl(row.operatingResult)}</td><td>{brl(row.myShare)}</td><td>{brl(row.partnerShare)}</td><td>{brl(row.companyShare)}</td><td>{brl(row.cashExpenses)}</td><td>{brl(row.cashBalance)}</td></tr>)}{!monthlyPatrimonyReport.length&&<tr><td colSpan={10}>Nenhuma movimentação registrada.</td></tr>}</tbody></table></div>
+       <div className="table-scroll"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Despesas</th><th>Lucro líquido dividido</th><th>1/3</th><th>1/3</th><th>1/3 empresa</th><th>Patrimônio acumulado</th><th>Saldo em caixa</th></tr></thead>
+        <tbody>{monthlyPatrimonyReport.map(row=><tr key={row.month}><td>{monthLabel(row.month)}</td><td>{brl(row.income)}</td><td>{brl(row.expense)}</td><td>{brl(row.operatingResult)}</td><td>{brl(row.myShare)}</td><td>{brl(row.partnerShare)}</td><td>{brl(row.companyShare)}</td><td>{brl(row.companyAccumulated)}</td><td>{brl(row.cashBalance)}</td></tr>)}{!monthlyPatrimonyReport.length&&<tr><td colSpan={9}>Nenhuma movimentação registrada.</td></tr>}</tbody></table></div>
      </section>
      <section className="panel">
        <h2>Movimentações por mês</h2>
@@ -476,33 +510,37 @@ export default function App() {
   {tab==='filaments'&&<><section className="panel"><h2>{editingFilament?'Editar filamento':'Cadastrar filamento'}</h2><div className="grid"><Field label="Cor"><input value={filamentForm.color} onChange={e=>setFilamentForm({...filamentForm,color:e.target.value})} placeholder="Ex.: Azul bebê"/></Field><Field label="Material"><input value={filamentForm.material} onChange={e=>setFilamentForm({...filamentForm,material:e.target.value})}/></Field><Field label="Marca / linha"><input value={filamentForm.brand} onChange={e=>setFilamentForm({...filamentForm,brand:e.target.value})}/></Field><Field label="Preço do carretel (R$)"><input value={filamentForm.price} onChange={e=>setFilamentForm({...filamentForm,price:e.target.value})}/></Field><Field label="Peso líquido (g)"><input value={filamentForm.weight} onChange={e=>setFilamentForm({...filamentForm,weight:e.target.value})}/></Field></div><button onClick={saveFilament}>{editingFilament?'Salvar edição':'Adicionar filamento'}</button>{editingFilament&&<button className="secondary" onClick={()=>setEditingFilament(null)}>Cancelar</button>}</section><section className="panel"><h2>Filamentos cadastrados</h2><table><thead><tr><th>Cor</th><th>Material</th><th>Marca / linha</th><th>Preço</th><th>Peso</th><th>R$/kg</th><th></th></tr></thead><tbody>{filaments.map(f=><tr key={f.id}><td>{f.color||'—'}</td><td>{f.material}</td><td>{f.brand}</td><td>{brl(f.price)}</td><td>{f.weight} g</td><td>{brl(f.costPerKg)}</td><td><button className="secondary" onClick={()=>startEditFilament(f)}>Editar</button><button className="danger" onClick={()=>remove('filaments',f.id)}>Excluir</button></td></tr>)}</tbody></table></section></>}
   {tab==='products'&&<section className="panel"><div className="panel-head"><h2>Orçamentos salvos</h2><input className="search" placeholder="Buscar produto" value={query} onChange={e=>setQuery(e.target.value)}/></div><table><thead><tr><th>Data</th><th>Produto</th><th>Preço / peça</th><th>Lucro líquido / peça</th><th>Manutenção reservada / peça</th><th>Tempo (h)</th><th></th></tr></thead><tbody>{products.filter(p=>p.name.toLowerCase().includes(query.toLowerCase())).map(p=><tr key={p.id}><td>{new Date(p.createdAt).toLocaleDateString('pt-BR')}</td><td>{p.name}</td><td>{brl(p.result.suggestedSalePricePerPiece)}</td><td>{brl(p.result.netProfitPerPiece)}</td><td>{brl(p.result.maintenanceProvisionPerPiece)}</td><td>{p.result.printTimeHours.toFixed(2)}</td><td><button className="secondary" onClick={()=>{setEditingProductId(p.id);setPricing({...p.input});setResult(null);setTab('pricing')}}>Editar registro</button><button className="secondary" onClick={()=>{setEditingProductId(null);setPricing({...p.input});setResult(p.result);setTab('pricing')}}>Usar como base</button><button className="danger" onClick={()=>remove('pricedProducts',p.id)}>Excluir</button></td></tr>)}</tbody></table></section>}
    {tab==='sales'&&<>
-     <section className="panel">
-       <div className="panel-head"><div><h2>Receitas</h2><p className="muted">As receitas são organizadas por mês. Registre vendas de produtos precificados ou receitas avulsas.</p></div><button onClick={()=>openNewMovement('income')}>+ Nova receita</button></div>
-       <div className="stats"><Stat label="Total de receitas" value={brl(totalIncome)}/><Stat label="Vendas de produtos" value={brl(sales.reduce((sum,x)=>sum+x.total,0))}/></div>
-     </section>
-     {monthlyIncomeGroups.map(group=><section className="panel" key={group.month}>
-       <div className="panel-head"><h2>{monthLabel(group.month)}</h2><span className="muted">Receitas: {brl(group.total)} · Lucro líquido: {brl(group.netProfit)}</span></div>
-       <div className="table-scroll"><table><thead><tr><th>Data</th><th>Descrição</th><th>Cliente</th><th>Qtd.</th><th>Valor</th><th>Lucro líquido</th><th></th></tr></thead><tbody>
-       {group.items.map(item=>{const isSale=item.entryKind==='sale';return <tr key={item.id}><td>{item.date}</td><td>{isSale?item.productName:item.description}</td><td>{item.customer||'—'}</td><td>{isSale?item.quantity:'—'}</td><td>{brl(Number(item.amount||0))}</td><td>{brl(isSale?Number(item.netProfitPerPiece||0)*Number(item.quantity||0):Number(item.amount||0))}</td><td><button className="secondary" onClick={()=>isSale?startEditSale(item):editMovement(item)}>Editar</button><button className="danger" onClick={()=>isSale?deleteSale(item):deleteMovement(item)}>Excluir</button></td></tr>})}
-       </tbody></table></div>
-     </section>)}
-     {!monthlyIncomeGroups.length&&<section className="panel"><p className="muted">Nenhuma receita registrada.</p></section>}
-   </>}
+      <section className="panel">
+        <div className="panel-head"><div><h2>Receitas</h2><p className="muted">Navegue entre os meses para consultar as vendas e outras receitas.</p></div><button onClick={()=>openNewMovement('income')}>+ Nova receita</button></div>
+        <div className="month-navigation">
+          <button className="secondary" onClick={()=>setIncomeMonth(month=>shiftMonth(month,-1))}>‹</button>
+          <h2>{monthLabel(incomeMonth)}</h2>
+          <button className="secondary" disabled={incomeMonth>=latestIncomeMonth} onClick={()=>setIncomeMonth(month=>shiftMonth(month,1))}>›</button>
+        </div>
+        <div className="stats"><Stat label="Receitas do mês" value={brl(selectedIncomeGroup?.total||0)}/><Stat label="Vendas de produtos" value={brl(selectedIncomeGroup?.items.filter(item=>item.entryKind==='sale').reduce((sum,item)=>sum+Number(item.amount||0),0)||0)}/><Stat label="Lucro líquido do mês" value={brl(selectedIncomeGroup?.netProfit||0)}/></div>
+        <div className="table-scroll"><table><thead><tr><th>Data</th><th>Descrição</th><th>Cliente</th><th>Qtd.</th><th>Valor</th><th>Lucro líquido</th><th></th></tr></thead><tbody>
+          {selectedIncomeGroup?.items.map(item=>{const isSale=item.entryKind==='sale';return <tr key={item.id}><td>{item.date}</td><td>{isSale?item.productName:item.description}</td><td>{item.customer||'—'}</td><td>{isSale?item.quantity:'—'}</td><td>{brl(Number(item.amount||0))}</td><td>{brl(isSale?Number(item.netProfitPerPiece||0)*Number(item.quantity||0):Number(item.amount||0))}</td><td><button className="secondary" onClick={()=>isSale?startEditSale(item):editMovement(item)}>Editar</button><button className="danger" onClick={()=>isSale?deleteSale(item):deleteMovement(item)}>Excluir</button></td></tr>})}
+          {!selectedIncomeGroup?.items.length&&<tr><td colSpan={7}>Nenhuma receita neste mês.</td></tr>}
+        </tbody></table></div>
+      </section>
+    </>}
    {tab==='expenses'&&<>
-     <section className="panel">
-       <div className="panel-head"><div><h2>Despesas</h2><p className="muted">As despesas são organizadas por mês. Cada parcela aparece no mês do vencimento.</p></div><button onClick={()=>openNewMovement('expense')}>+ Nova despesa</button></div>
-       <div className="stats"><Stat label="Total de despesas" value={brl(totalExpense)}/></div>
-     </section>
-     {monthlyExpenseGroups.map(group=><section className="panel" key={group.month}>
-       <div className="panel-head"><h2>{monthLabel(group.month)}</h2><span className="muted">Total de despesas: {brl(group.total)}</span></div>
-       <div className="table-scroll"><table><thead><tr><th>Data</th><th>Descrição</th><th>Parcela</th><th>Categoria</th><th>Forma de pagamento</th><th>Valor</th><th></th></tr></thead><tbody>
-       {group.items.map(item=><tr key={item.id}><td>{item.date}</td><td>{item.description}</td><td>{item.installmentNumber?item.installmentNumber+'/'+item.installmentCount:'—'}</td><td>{item.category||'—'}</td><td>{item.paymentMode||'—'}{item.cardName?' · '+item.cardName:''}</td><td>{brl(item.amount)}</td><td><button className="secondary" onClick={()=>startEditExpense(item)}>Editar</button><button className="danger" onClick={()=>deleteExpense(item)}>Excluir</button></td></tr>)}
-       </tbody></table></div>
-     </section>)}
-     {!monthlyExpenseGroups.length&&<section className="panel"><p className="muted">Nenhuma despesa registrada.</p></section>}
-     <section className="panel"><h2>Parcelamentos</h2><p className="muted">O valor total é dividido em parcelas mensais, lançadas automaticamente nas despesas.</p><div className="table-scroll"><table><thead><tr><th>Compra</th><th>Cartão</th><th>Valor total</th><th>Parcelas</th><th>Primeiro vencimento</th><th></th></tr></thead><tbody>{installmentPlans.map(plan=><tr key={plan.id}><td>{plan.description}</td><td>{plan.cardName||'—'}</td><td>{brl(plan.totalAmount)}</td><td>{plan.installmentCount}</td><td>{plan.firstDate}</td><td><button className="secondary" onClick={()=>startEditInstallmentPlan(plan)}>Editar plano</button><button className="danger" onClick={()=>deleteInstallmentPlan(plan)}>Excluir plano</button></td></tr>)}</tbody></table>{!installmentPlans.length&&<p className="muted">Nenhum parcelamento registrado.</p>}</div></section>
-   </>}
-  {tab==='provisions'&&<><section className="stats"><Stat label="Reserva de manutenção disponível" value={brl(provisionBalance)}/><Stat label="Total utilizado em manutenção" value={brl(provisions.filter(p=>p.kind==='Manutenção'&&p.status==='used').reduce((s,p)=>s+p.amount,0))}/></section><section className="panel"><h2>Registrar utilização da reserva de manutenção</h2><div className="grid"><Field label="Valor (R$)"><input value={provisionForm.amount} onChange={e=>setProvisionForm({...provisionForm,amount:e.target.value})}/></Field><Field label="Data"><input type="date" value={provisionForm.date} onChange={e=>setProvisionForm({...provisionForm,date:e.target.value})}/></Field><Field label="Descrição"><input value={provisionForm.description} onChange={e=>setProvisionForm({...provisionForm,description:e.target.value})}/></Field></div><p className="muted">A reserva é formada à razão fixa de R$ 0,94 por hora de impressão. Saldo disponível: {brl(provisionBalance)}. O uso gera uma saída, mas não reduz novamente o lucro líquido calculado na venda.</p><button onClick={useProvision}>Registrar utilização</button></section><section className="panel"><h2>Histórico da reserva de manutenção</h2><table><thead><tr><th>Data</th><th>Descrição</th><th>Saldo/valor</th><th>Status</th><th></th></tr></thead><tbody>{provisions.map(p=><tr key={p.id}><td>{p.date}</td><td>{p.description}</td><td>{brl(p.amount)}</td><td>{p.status==='reserved'?'Reservado':'Utilizado'}</td><td><button className="secondary" onClick={()=>editProvision(p)}>Editar</button><button className="danger" onClick={()=>deleteProvision(p)}>Excluir</button></td></tr>)}</tbody></table>{!provisions.length&&<p className="muted">Nenhum registro de reserva de manutenção.</p>}</section></>}
+      <section className="panel">
+        <div className="panel-head"><div><h2>Despesas</h2><p className="muted">Navegue entre os meses. Cada parcela aparece no mês do vencimento.</p></div><button onClick={()=>openNewMovement('expense')}>+ Nova despesa</button></div>
+        <div className="month-navigation">
+          <button className="secondary" onClick={()=>setExpenseMonth(month=>shiftMonth(month,-1))}>‹</button>
+          <h2>{monthLabel(expenseMonth)}</h2>
+          <button className="secondary" disabled={expenseMonth>=latestExpenseMonth} onClick={()=>setExpenseMonth(month=>shiftMonth(month,1))}>›</button>
+        </div>
+        <div className="stats"><Stat label="Despesas do mês" value={brl(selectedExpenseGroup?.total||0)}/></div>
+        <div className="table-scroll"><table><thead><tr><th>Data</th><th>Descrição</th><th>Parcela</th><th>Categoria</th><th>Forma de pagamento</th><th>Valor</th><th></th></tr></thead><tbody>
+          {selectedExpenseGroup?.items.map(item=><tr key={item.id}><td>{item.date}</td><td>{item.description}</td><td>{item.installmentNumber?item.installmentNumber+'/'+item.installmentCount:'—'}</td><td>{item.category||'—'}</td><td>{item.paymentMode||'—'}{item.cardName?' · '+item.cardName:''}</td><td>{brl(item.amount)}</td><td><button className="secondary" onClick={()=>startEditExpense(item)}>Editar</button><button className="danger" onClick={()=>deleteExpense(item)}>Excluir</button></td></tr>)}
+          {!selectedExpenseGroup?.items.length&&<tr><td colSpan={7}>Nenhuma despesa neste mês.</td></tr>}
+        </tbody></table></div>
+      </section>
+      <section className="panel"><h2>Parcelamentos</h2><p className="muted">O valor total é dividido em parcelas mensais, lançadas automaticamente nas despesas.</p><div className="table-scroll"><table><thead><tr><th>Compra</th><th>Cartão</th><th>Valor total</th><th>Parcelas</th><th>Primeiro vencimento</th><th></th></tr></thead><tbody>{installmentPlans.map(plan=><tr key={plan.id}><td>{plan.description}</td><td>{plan.cardName||'—'}</td><td>{brl(plan.totalAmount)}</td><td>{plan.installmentCount}</td><td>{plan.firstDate}</td><td><button className="secondary" onClick={()=>startEditInstallmentPlan(plan)}>Editar plano</button><button className="danger" onClick={()=>deleteInstallmentPlan(plan)}>Excluir plano</button></td></tr>)}</tbody></table>{!installmentPlans.length&&<p className="muted">Nenhum parcelamento registrado.</p>}</div></section>
+    </>}
+  {tab==='provisions'&&<><section className="stats"><Stat label="Reserva de manutenção disponível" value={brl(provisionBalance)}/><Stat label="Total utilizado em manutenção" value={brl(provisions.filter(p=>p.kind==='Manutenção'&&p.status==='used').reduce((s,p)=>s+p.amount,0))}/></section><section className="panel"><h2>Registrar utilização da reserva de manutenção</h2><div className="grid"><Field label="Valor (R$)"><input value={provisionForm.amount} onChange={e=>setProvisionForm({...provisionForm,amount:e.target.value})}/></Field><Field label="Data"><input type="date" value={provisionForm.date} onChange={e=>setProvisionForm({...provisionForm,date:e.target.value})}/></Field><Field label="Descrição"><input value={provisionForm.description} onChange={e=>setProvisionForm({...provisionForm,description:e.target.value})}/></Field></div><p className="muted">A reserva é formada à razão fixa de R$ 0,94 por hora de impressão. Saldo disponível: {brl(provisionBalance)}. O uso gera uma saída, mas não reduz novamente o lucro líquido calculado na venda.</p><button onClick={useProvision}>Registrar utilização</button></section><section className="panel"><h2>Histórico da reserva de manutenção</h2><table><thead><tr><th>Data</th><th>Descrição</th><th>Saldo/valor</th><th>Status</th><th></th></tr></thead><tbody>{provisions.map(p=><tr key={p.id}><td>{p.date}</td><td>{p.description}</td><td>{brl(p.amount)}</td><td>{p.status==='reserved'?'Reservado':'Utilizado'}</td><td>{!p.openingBalance&&<><button className="secondary" onClick={()=>editProvision(p)}>Editar</button><button className="danger" onClick={()=>deleteProvision(p)}>Excluir</button></>}</td></tr>)}</tbody></table>{!provisions.length&&<p className="muted">Nenhum registro de reserva de manutenção.</p>}</section></>}
   {tab==='settings'&&<section className="panel"><h2>Parâmetros padrão de precificação</h2><p className="muted">Os valores abaixo serão usados como base para novos orçamentos. Orçamentos salvos preservam os valores originais.</p><div className="grid">{Object.entries(settings).map(([key,value])=>{const isPercentage=percentageSettingKeys.has(key);return <Field key={key} label={pricingSettingLabels[key as keyof typeof pricingSettingLabels]||'Outro parâmetro de precificação'}><DecimalInput value={Number(value)} multiplier={isPercentage?100:1} onChange={v=>setSettings((s:any)=>({...s,[key]:v}))}/></Field>})}</div><button onClick={()=>saveSettings(settings)}>Salvar parâmetros</button><button className="secondary" onClick={()=>saveSettings({...defaultSettings})}>Restaurar padrões</button><button className="secondary" onClick={()=>setPricing(p=>({...p,...settings}))}>Aplicar ao formulário de precificação</button></section>}
     {movementModalOpen&&<div className="movement-modal-backdrop" role="presentation" onClick={closeMovementModal}><section className="movement-modal panel" role="dialog" aria-modal="true" aria-label="Nova movimentação" onClick={e=>e.stopPropagation()}><div className="panel-head"><h2>{editingSaleId||editingExpenseId||editingInstallmentPlanId||editingLedgerId?'Editar movimentação':'Nova movimentação'}</h2><button className="secondary" onClick={closeMovementModal}>Fechar ×</button></div><div className="grid"><Field label="Tipo"><select value={movementForm.type} disabled={Boolean(editingSaleId||editingExpenseId||editingInstallmentPlanId||editingLedgerId)} onChange={e=>setMovementType(e.target.value as 'income'|'expense')}><option value="expense">Despesa</option><option value="income">Receita</option></select></Field><Field label="Descrição"><input value={movementForm.description} onChange={e=>setMovementForm({...movementForm,description:e.target.value})} placeholder="Ex.: Compra de material"/></Field>{movementForm.type==='income'&&movementForm.productId?<Field label="Preço cobrado por peça (R$)"><input inputMode="decimal" value={movementForm.unitPrice} onChange={e=>setMovementForm({...movementForm,unitPrice:e.target.value})} placeholder="0,00"/></Field>:<Field label={movementForm.type==='income'?'Valor recebido (R$)':'Valor da despesa (R$)'}><input inputMode="decimal" value={movementForm.amount} onChange={e=>setMovementForm({...movementForm,amount:e.target.value})} placeholder="0,00"/></Field>}<Field label={movementForm.paymentMode==='Cartão de crédito'?(editingExpenseId&&expenses.some(e=>e.id===editingExpenseId&&e.installmentPlanId)?'Data de vencimento':'Data da compra'):'Data'}><input type="date" value={movementForm.date} onChange={e=>setMovementForm({...movementForm,date:e.target.value})}/></Field>{movementForm.type==='expense'&&<><Field label="Categoria"><select value={movementForm.category} onChange={e=>setMovementForm({...movementForm,category:e.target.value})}>{expenseCategories.map(c=><option key={c}>{c}</option>)}</select></Field></>}{movementForm.type==='income'&&<Field label="Vincular a produto precificado (opcional)"><select value={movementForm.productId} disabled={Boolean(editingSaleId)} onChange={e=>{const product=products.find(p=>p.id===e.target.value);setMovementForm({...movementForm,productId:e.target.value,unitPrice:product?moneyInput(product.result.suggestedSalePricePerPiece):'',description:product&&!movementForm.description.trim()?'Venda: '+product.name:movementForm.description})}}><option value="">Receita avulsa</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}{movementForm.type==='income'&&<>{movementForm.productId&&<Field label="Quantidade"><input type="number" min="1" step="1" value={movementForm.quantity} onChange={e=>setMovementForm({...movementForm,quantity:e.target.value})}/></Field>}<Field label="Cliente (opcional)"><input value={movementForm.customer} onChange={e=>setMovementForm({...movementForm,customer:e.target.value})} placeholder="Nome do cliente"/></Field>{movementForm.productId&&<div className="field"><span>Total da venda</span><strong>{brl(num(movementForm.unitPrice)*Math.max(1,Math.floor(num(movementForm.quantity))))}</strong></div>}</>}<Field label="Forma de pagamento"><select value={movementForm.paymentMode} disabled={Boolean(editingInstallmentPlanId||(editingExpenseId&&expenses.some(e=>e.id===editingExpenseId&&e.installmentPlanId)))} onChange={e=>setMovementPayment(e.target.value)}>{(movementForm.type==='income'?['Pix','Dinheiro','Cartão','Transferência','Outro']:['Pix','Dinheiro','Cartão','Saldo em caixa','Cartão de crédito','Transferência','Outro']).map(x=><option key={x}>{x}</option>)}</select></Field>{movementForm.type==='income'&&<Field label="Status"><select value={movementForm.status} onChange={e=>setMovementForm({...movementForm,status:e.target.value})}><option value="received">Recebido</option><option value="pending">A receber</option></select></Field>}{movementForm.type==='expense'&&movementForm.paymentMode==='Cartão de crédito'&&!(editingExpenseId&&expenses.some(e=>e.id===editingExpenseId&&e.installmentPlanId))&&<><Field label="Identificação do cartão (opcional)"><input value={movementForm.cardName} onChange={e=>setMovementForm({...movementForm,cardName:e.target.value})} placeholder="Ex.: Cartão Inter"/></Field><Field label="Quantidade de parcelas"><input type="number" min="1" max="120" step="1" value={movementForm.installmentCount} onChange={e=>setMovementForm({...movementForm,installmentCount:e.target.value})}/></Field><Field label="Data da primeira fatura"><input type="date" value={movementForm.firstDate} onChange={e=>setMovementForm({...movementForm,firstDate:e.target.value})}/></Field><div className="field"><span>Parcelamento</span><p className="muted">A compra fica registrada na data informada. Cada parcela será lançada nas saídas no respectivo vencimento.</p></div></>}<Field label="Observações"><input value={movementForm.notes} onChange={e=>setMovementForm({...movementForm,notes:e.target.value})}/></Field></div><div className="form-actions"><button className="secondary" onClick={closeMovementModal}>Cancelar</button><button onClick={saveUnifiedMovement}>Salvar movimentação</button></div></section></div>}
   </main></div>;
