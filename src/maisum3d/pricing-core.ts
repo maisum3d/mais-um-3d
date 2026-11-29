@@ -138,7 +138,8 @@ export function calculatePricing(input: PricingInput): PricingResult {
   const directProductionCost = materialCost + electricityCost + machineDepreciation + maintenanceProvision + baseLaborCost + extraColorAssemblyCost + packagingCost;
   const indirectOperatingCost = directProductionCost * input.indirectCostPercent;
   const totalProductionCost = directProductionCost + indirectOperatingCost;
-  // Custos indiretos entram na formação do preço sugerido, mas não são uma reserva descontada por peça.\n  const productionCostPerPiece = directProductionCost / q;
+  // Custos indiretos entram na formação do preço sugerido, mas não são uma reserva descontada por peça.
+  const productionCostPerPiece = directProductionCost / q;
   const denominator = 1 - input.platformPercent - input.taxPercent - input.desiredProfitMargin;
   const suggestedSalePricePerPiece = (totalProductionCost + input.platformFixedFeePerOrder) / (q * denominator);
   const suggestedSalePriceForOrder = suggestedSalePricePerPiece * q;
