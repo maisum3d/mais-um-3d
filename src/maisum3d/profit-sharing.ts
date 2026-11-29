@@ -59,7 +59,7 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
     grouped.set(month, totals);
   }
   let myAccumulatedCents = 0, partnerAccumulatedCents = 0, companyShareAccumulatedCents = 0;
-  let companyExpensesAccumulatedCents = 0, operationalCostsAccruedAccumulatedCents = 0, operationalCostsAccumulatedCents = 0, companyAccumulatedCents = 0;
+  let companyExpensesAccumulatedCents = 0, operationalCostsAccruedAccumulatedCents = 0, operationalCostsAccumulatedCents = 0, unbudgetedExpensesAccumulatedCents = 0, companyAccumulatedCents = 0;
   let cashExpensesAccumulatedCents = 0, cashBalanceCents = 0;
   const months: MonthlyProfitSharing[] = Array.from(grouped.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([month, totals]) => {
     const grossResultCents = cents(totals.income);
@@ -72,6 +72,7 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
     const previouslyReservedCents = operationalCostsAccumulatedCents;
     const expenseBeyondReservedCents = Math.max(0, companyExpensesCents - previouslyReservedCents - operationalCostCents);
     const resultCents = grossResultCents - operationalCostCents - expenseBeyondReservedCents;
+    unbudgetedExpensesAccumulatedCents += expenseBeyondReservedCents;
     operationalCostsAccruedAccumulatedCents += operationalCostCents;
     companyExpensesAccumulatedCents += companyExpensesCents;
     operationalCostsAccumulatedCents = Math.max(0, previouslyReservedCents + operationalCostCents - companyExpensesCents);
@@ -79,7 +80,7 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
     myAccumulatedCents += participantShareCents;
     partnerAccumulatedCents += participantShareCents;
     companyShareAccumulatedCents += companyShareCents;
-    companyAccumulatedCents = companyShareAccumulatedCents - Math.max(operationalCostsAccruedAccumulatedCents, companyExpensesAccumulatedCents);
+    companyAccumulatedCents = companyShareAccumulatedCents - operationalCostsAccruedAccumulatedCents - unbudgetedExpensesAccumulatedCents;
     cashExpensesAccumulatedCents += cashExpensesCents;
     // O caixa acompanha o 1/3 bruto da empresa e as saídas efetivamente pagas
     // com "Saldo em caixa". A reserva de manutenção é controlada separadamente.
