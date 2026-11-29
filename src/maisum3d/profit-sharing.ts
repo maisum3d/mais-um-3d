@@ -2,6 +2,7 @@ export interface ProfitSharingLedgerEntry {
   type: 'income' | 'expense';
   date: string;
   amount: number;
+  maintenanceReserve?: number;
   paymentMode?: string;
   status?: string;
 }
@@ -31,19 +32,19 @@ const cents = (value: number) => Math.round((value + Number.EPSILON) * 100);
 const money = (valueInCents: number) => valueInCents / 100;
 
 /**
- * Divide o lucro líquido em três partes iguais. As despesas não alteram a divisão,
- * mas todas reduzem o patrimônio acumulado da empresa. O caixa é acompanhado à parte.
+ * Divide o lucro bruto em três partes. A reserva de manutenção é descontada
+ * igualmente das duas partes dos sócios, sem reduzir o terço da empresa.
  */
 export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): ProfitSharingSummary {
-  const grouped = new Map<string, { income: number; companyExpenses: number; cashExpenses: number }>();
+  const grouped = new Map<string, { income: number; maintenanceReserve: number; companyExpenses: number; cashExpenses: number }>();
   for (const entry of ledger) {
     if (entry.status === 'cancelled') continue;
     const month = String(entry.date || '').slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(month)) continue;
-    const totals = grouped.get(month) || { income: 0, companyExpenses: 0, cashExpenses: 0 };
+    const totals = grouped.get(month) || { income: 0, maintenanceReserve: 0, companyExpenses: 0, cashExpenses: 0 };
     const amount = Number(entry.amount || 0);
     if (!Number.isFinite(amount)) continue;
-    if (entry.type === 'income') totals.income += amount;
+    if (entry.type === 'income') { totals.income += amount; totals.maintenanceReserve += Number(entry.maintenanceReserve || 0); }
     else if (entry.type === 'expense') {
       totals.companyExpenses += amount;
       if (entry.paymentMode === 'Saldo em caixa') totals.cashExpenses += amount;
@@ -54,9 +55,12 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
   let companyExpensesAccumulatedCents = 0, companyAccumulatedCents = 0;
   let cashExpensesAccumulatedCents = 0, cashBalanceCents = 0;
   const months: MonthlyProfitSharing[] = Array.from(grouped.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([month, totals]) => {
-    const resultCents = cents(totals.income);
-    const participantShareCents = Math.trunc(resultCents / 3);
-    const companyShareCents = resultCents - participantShareCents * 2;
+    const grossResultCents = cents(totals.income);
+    const reserveCents = cents(totals.maintenanceReserve);
+    const grossParticipantShareCents = Math.trunc(grossResultCents / 3);
+    const participantShareCents = grossParticipantShareCents - Math.trunc(reserveCents / 2);
+    const companyShareCents = grossResultCents - grossParticipantShareCents * 2;
+    const resultCents = grossResultCents - reserveCents;
     const companyExpensesCents = cents(totals.companyExpenses);
     const cashExpensesCents = cents(totals.cashExpenses);
     myAccumulatedCents += participantShareCents;
