@@ -5,6 +5,7 @@ export interface ProfitSharingLedgerEntry {
   maintenanceReserve?: number;
   paymentMode?: string;
   status?: string;
+  provisionUse?: boolean;
 }
 export interface MonthlyProfitSharing {
   month: string;
@@ -32,8 +33,9 @@ const cents = (value: number) => Math.round((value + Number.EPSILON) * 100);
 const money = (valueInCents: number) => valueInCents / 100;
 
 /**
- * Divide o lucro bruto em três partes. A reserva de manutenção é descontada
- * igualmente das duas partes dos sócios, sem reduzir o terço da empresa.
+ * Os dois sócios recebem seus terços sobre a receita bruta.
+ * A parte da empresa paga os custos operacionais e também recebe a provisão
+ * de manutenção. A utilização de uma provisão já formada não é cobrada de novo.
  */
 export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): ProfitSharingSummary {
   const grouped = new Map<string, { income: number; maintenanceReserve: number; companyExpenses: number; cashExpenses: number }>();
@@ -44,9 +46,11 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
     const totals = grouped.get(month) || { income: 0, maintenanceReserve: 0, companyExpenses: 0, cashExpenses: 0 };
     const amount = Number(entry.amount || 0);
     if (!Number.isFinite(amount)) continue;
-    if (entry.type === 'income') { totals.income += amount; totals.maintenanceReserve += Number(entry.maintenanceReserve || 0); }
-    else if (entry.type === 'expense') {
-      totals.companyExpenses += amount;
+    if (entry.type === 'income') {
+      totals.income += amount;
+      totals.maintenanceReserve += Number(entry.maintenanceReserve || 0);
+    } else if (entry.type === 'expense') {
+      if (!entry.provisionUse) totals.companyExpenses += amount;
       if (entry.paymentMode === 'Saldo em caixa') totals.cashExpenses += amount;
     }
     grouped.set(month, totals);
@@ -58,18 +62,21 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
     const grossResultCents = cents(totals.income);
     const reserveCents = cents(totals.maintenanceReserve);
     const grossParticipantShareCents = Math.trunc(grossResultCents / 3);
-    const participantShareCents = grossParticipantShareCents - Math.trunc(reserveCents / 2);
-    const companyShareCents = grossResultCents - grossParticipantShareCents * 2;
-    const resultCents = grossResultCents - reserveCents;
-    const companyExpensesCents = cents(totals.companyExpenses);
+    const grossCompanyShareCents = grossResultCents - grossParticipantShareCents * 2;
+    const participantShareCents = grossParticipantShareCents;
+    const companyExpensesCents = cents(totals.companyExpenses) + reserveCents;
+    const companyShareCents = grossCompanyShareCents - companyExpensesCents;
+    const resultCents = grossResultCents - companyExpensesCents;
     const cashExpensesCents = cents(totals.cashExpenses);
     myAccumulatedCents += participantShareCents;
     partnerAccumulatedCents += participantShareCents;
     companyShareAccumulatedCents += companyShareCents;
     companyExpensesAccumulatedCents += companyExpensesCents;
-    companyAccumulatedCents += companyShareCents - companyExpensesCents;
+    companyAccumulatedCents += companyShareCents;
     cashExpensesAccumulatedCents += cashExpensesCents;
-    cashBalanceCents += companyShareCents - cashExpensesCents;
+    // O caixa acompanha o 1/3 bruto da empresa e as saídas efetivamente pagas
+    // com "Saldo em caixa". A reserva de manutenção é controlada separadamente.
+    cashBalanceCents += grossCompanyShareCents - cashExpensesCents;
     return {
       month,
       operatingResult: money(resultCents),
