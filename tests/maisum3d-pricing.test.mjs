@@ -45,8 +45,9 @@ test('lucro líquido desconta custo de produção completo, taxa fixa, taxas per
   assert.equal(result.productionCostPerPiece,result.directProductionCost/2);
   assert.equal(result.indirectOperatingProvisionPerPiece,0);
   assert.equal(result.totalOperatingProvisionPerPiece,result.maintenanceProvisionPerPiece);
-  const expected=result.suggestedSalePriceForOrder-result.totalProductionCost-result.platformFixedFee-result.platformPercentCost-result.taxCost;
+  const expected=result.suggestedSalePriceForOrder-(result.totalProductionCost-result.electricityCost*(1+input.indirectCostPercent))-result.platformFixedFee-result.platformPercentCost-result.taxCost;
   assert.ok(Math.abs(result.netProfitForOrder-expected)<0.01);
+  assert.ok(Math.abs(result.operationalCostForOrder-(result.totalProductionCost-result.electricityCost*(1+input.indirectCostPercent)+result.platformFixedFee+result.platformPercentCost+result.taxCost))<0.01);
   assert.ok(result.netProfitForOrder>0);
   assert.ok(Math.abs(result.effectiveProfitMargin-result.netProfitForOrder/result.suggestedSalePriceForOrder)<0.000001);
 });
