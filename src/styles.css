@@ -11,3 +11,5 @@
 .chart-legend{display:flex;gap:18px;margin-top:13px;color:var(--muted);font-size:10px}
 .chart-legend span{display:flex;align-items:center;gap:6px}
 .chart-legend i{width:9px;height:9px;border-radius:3px;display:inline-block}
+
+.month-group{padding-top:12px;margin-top:14px;border-top:1px solid var(--line)}.month-group:first-child{border-top:0;margin-top:0}.month-group h3{font-size:14px;color:var(--navy);margin:0}
