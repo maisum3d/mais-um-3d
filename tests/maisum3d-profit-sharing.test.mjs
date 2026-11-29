@@ -11,15 +11,15 @@ test('divide receita bruta em três partes iguais antes dos custos da empresa',(
   assert.equal(report.companyAccumulated,33);
   assert.equal(report.cashBalance,33);
 });
-test('manutenção sai somente do terço da empresa, sem reduzir os sócios',()=>{
-  const report=calculateProfitSharing([{type:'income',date:'2026-11-01',amount:99,maintenanceReserve:30}]);
+test('custos previstos acumulam em custos operacionais sem reduzir os terços dos sócios ou da empresa',()=>{
+  const report=calculateProfitSharing([{type:'income',date:'2026-11-01',amount:99,operationalCost:30}]);
   const row=report.months[0];
-  assert.equal(row.operatingResult,69);
+  assert.equal(row.operatingResult,99);
   assert.equal(row.myShare,33);
   assert.equal(row.partnerShare,33);
-  assert.equal(row.companyShare,3);
-  assert.equal(row.companyExpenses,30);
-  assert.equal(report.companyAccumulated,3);
+  assert.equal(row.companyShare,33);
+  assert.equal(row.operationalCosts,30);
+  assert.equal(report.companyAccumulated,33);
 });
 test('despesas operacionais reduzem somente o terço líquido da empresa',()=>{
   const report=calculateProfitSharing([{type:'income',date:'2026-11-01',amount:99},{type:'expense',date:'2026-11-05',amount:30,paymentMode:'Pix'}]);
