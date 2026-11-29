@@ -138,16 +138,16 @@ export function calculatePricing(input: PricingInput): PricingResult {
   const directProductionCost = materialCost + electricityCost + machineDepreciation + maintenanceProvision + baseLaborCost + extraColorAssemblyCost + packagingCost;
   const indirectOperatingCost = directProductionCost * input.indirectCostPercent;
   const totalProductionCost = directProductionCost + indirectOperatingCost;
-  const productionCostPerPiece = totalProductionCost / q;
+  // Custos indiretos entram na formação do preço sugerido, mas não são uma reserva descontada por peça.\n  const productionCostPerPiece = directProductionCost / q;
   const denominator = 1 - input.platformPercent - input.taxPercent - input.desiredProfitMargin;
   const suggestedSalePricePerPiece = (totalProductionCost + input.platformFixedFeePerOrder) / (q * denominator);
   const suggestedSalePriceForOrder = suggestedSalePricePerPiece * q;
   const platformPercentCost = suggestedSalePriceForOrder * input.platformPercent;
   const taxCost = suggestedSalePriceForOrder * input.taxPercent;
-  const netProfitForOrder = suggestedSalePriceForOrder - totalProductionCost - input.platformFixedFeePerOrder - platformPercentCost - taxCost;
+  const netProfitForOrder = suggestedSalePriceForOrder - directProductionCost - input.platformFixedFeePerOrder - platformPercentCost - taxCost;
   const totalWaste = filamentBreakdown.reduce((s, f) => s + f.lossGramsForOrder, 0);
   const maintenanceProvisionPerPiece = maintenanceProvision / q;
-  const indirectOperatingProvisionPerPiece = indirectOperatingCost / q;
+  const indirectOperatingProvisionPerPiece = 0;
   const warnings: string[] = [];
   if (colorsUsed > input.simultaneousFilamentSlots) warnings.push('A montagem manual das cores excedentes foi incluída no custo.');
   return {
