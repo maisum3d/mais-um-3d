@@ -94,7 +94,7 @@ export default function App() {
     setFilaments(f);setProducts(p);setSales(normalizedSales);setExpenses(e);setProvisions(o);setLedger(l);setInstallmentPlans(ip);setSettings(nextSettings);
   };
   useEffect(()=>{(async()=>{await refresh();setReady(true)})().catch(e=>setNotice(String(e)))},[]);
-  const saveSettings=async(next:any)=>{await db.settings.put({id:'pricing',key:'pricing',value:next});setSettings(next);};
+  const saveSettings=async(next:any)=>{const fixed={...next,maintenanceReservePerPrintHour:0.94};await db.settings.put({id:'pricing',key:'pricing',value:fixed});setSettings(fixed);};
   const updatePricing=(key:keyof PricingInput,value:any)=>setPricing(p=>({...p,[key]:value}));
   const calculate=()=>{try{const r=calculatePricing(pricing);setResult(r);setNotice('Cálculo atualizado.');}catch(e){setResult(null);setNotice(e instanceof Error?e.message:'Não foi possível calcular.')}};
   const saveQuote=async()=>{
@@ -216,7 +216,7 @@ export default function App() {
     });
     setEditingInstallmentPlanId(null);setInstallmentForm({description:'',totalAmount:'',count:'2',firstDate:today(),category:'Insumo',paymentMode:'Cartão'});await refresh();setNotice(oldPlan?'Parcelamento atualizado.':'Parcelamento criado e parcelas adicionadas às saídas.');
   };
-  const startEditInstallmentPlan=(p:Row)=>{setEditingInstallmentPlanId(p.id);setEditingExpenseId(null);setEditingSaleId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:p.description,amount:moneyInput(p.totalAmount),unitPrice:'',date:p.purchaseDate||p.firstDate,category:p.category||'Insumo',paymentMode:'Cartão de crédito',status:'pending',notes:p.notes||'',productId:'',quantity:'1',customer:'',cardName:p.cardName||'',installmentCount:String(p.installmentCount),firstDate:p.firstDate,expenseClass:p.expenseClass||'Essencial'});setTab('movements');setMovementModalOpen(true)};
+  const startEditInstallmentPlan=(p:Row)=>{setEditingInstallmentPlanId(p.id);setEditingExpenseId(null);setEditingSaleId(null);setEditingLedgerId(null);setMovementForm({type:'expense',description:p.description,amount:moneyInput(p.totalAmount),unitPrice:'',date:p.purchaseDate||p.firstDate,category:p.category||'Insumo',paymentMode:'Cartão de crédito',status:'pending',notes:p.notes||'',productId:'',quantity:'1',customer:'',cardName:p.cardName||'',installmentCount:String(p.installmentCount),firstDate:p.firstDate,expenseClass:p.expenseClass||'Essencial'});setTab('expenses');setMovementModalOpen(true)};
   const deleteInstallmentPlan=async(p:Row)=>{if(!window.confirm('Excluir o parcelamento e todas as suas parcelas, inclusive as já marcadas como pagas?'))return;await db.transaction('rw',db.installmentPlans,db.expenses,db.ledger,async()=>{const rows=(await db.expenses.toArray()).filter(e=>e.installmentPlanId===p.id);for(const row of rows){await db.expenses.delete(row.id);await db.ledger.where('expenseId').equals(row.id).delete();}await db.installmentPlans.delete(p.id)});if(editingInstallmentPlanId===p.id)closeMovementModal();await refresh();setNotice('Parcelamento e todas as parcelas excluídos.')};
   const useProvision=async()=>{
     const amount=num(provisionForm.amount),available=provisions.filter(p=>p.kind===provisionForm.kind&&p.status==='reserved').reduce((s,p)=>s+p.amount,0);
@@ -290,13 +290,13 @@ export default function App() {
           const directCostPerPiece=directCostTotal/quotedQuantity;
           const platformFee=Number(product.input?.platformFixedFeePerOrder||0);
           const platformRate=Number(product.input?.platformPercent||0),taxRate=Number(product.input?.taxPercent||0);
-          const sale={id,productId:product.id,productName:product.name,date:form.date,quantity,unitPrice,total,customer:form.customer.trim(),paymentMode:form.paymentMode,status:form.status,notes:form.notes,costPerPiece:directCostPerPiece,netProfitPerPiece:unitPrice-directCostPerPiece-platformFee/quantity-unitPrice*(platformRate+taxRate),maintenancePerPiece:Number(unit.maintenanceProvisionPerPiece||0),indirectPerPiece:0,quoteSnapshot:unit};
+          const sale={id,productId:product.id,productName:product.name,date:form.date,quantity,unitPrice,total,customer:form.customer.trim(),paymentMode:form.paymentMode,status:form.status,notes:form.notes,costPerPiece:directCostPerPiece,netProfitPerPiece:unitPrice-directCostPerPiece-platformFee/quantity-unitPrice*(platformRate+taxRate),maintenancePerPiece,indirectPerPiece:0,quoteSnapshot:unit};
           const oldIncome=ledger.find(x=>x.linkedSaleId===id);
           const income={id:oldIncome?.id||uid(),type:'income',description:'Venda: '+product.name,date:form.date,amount:total,status:form.status,paymentMode:form.paymentMode,customer:form.customer.trim(),linkedSaleId:id};
           await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{
             await db.productSales.put(sale);
             await db.ledger.put(income);
-            await syncSaleMaintenanceProvision(id,product.name,form.date,Number(unit.maintenanceProvisionPerPiece||0)*quantity);
+            await syncSaleMaintenanceProvision(id,product.name,form.date,maintenancePerPiece*quantity);
           });
           await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisão de manutenção gerada.');closeMovementModal();return;
         }
