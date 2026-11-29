@@ -171,6 +171,10 @@ export default function App() {
     const date=window.prompt('Data (AAAA-MM-DD):',p.date||today());if(date===null)return;
     await db.transaction('rw',db.operatingProvisions,db.expenses,db.ledger,async()=>{
       await db.operatingProvisions.update(p.id,{amount,description,date});
+      if(p.status==='used'&&p.sourceProvisionId){
+        const source=await db.operatingProvisions.get(p.sourceProvisionId);
+        if(source){const adjusted=source.amount-(amount-p.amount);if(adjusted< -0.005)throw new Error('Não há saldo reservado suficiente para aumentar esta utilização.');await db.operatingProvisions.update(source.id,{amount:Math.max(0,adjusted),status:adjusted<0.005?'consumed':'reserved'});}
+      }
       if(p.status==='used'&&p.provisionUseId){
         const group=provisions.filter(x=>x.provisionUseId===p.provisionUseId);
         const total=group.reduce((sum,x)=>sum+(x.id===p.id?amount:x.amount),0);
