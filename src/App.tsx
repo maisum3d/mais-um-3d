@@ -308,14 +308,15 @@ export default function App() {
       if(form.paymentMode==='Cartão de crédito'){
         const singleInstallment=editingExpenseId?await db.expenses.get(editingExpenseId):undefined;
         if(singleInstallment?.installmentPlanId){
-          const updated={...singleInstallment,description,amount,date:form.date,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,status:form.status,notes:form.notes};
+          const updated:Row={...singleInstallment,description,amount,date:form.date,category:form.category,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,status:form.status,notes:form.notes};
+          const updatedPlanId=String(updated.installmentPlanId);
           await db.transaction('rw',db.expenses,db.ledger,db.installmentPlans,async()=>{
             await db.expenses.put(updated);
             const oldMovement=await db.ledger.where('expenseId').equals(updated.id).first();
-            await db.ledger.put({...oldMovement,id:oldMovement?.id||uid(),type:'expense',description,amount,date:form.date,status:form.status,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,expenseId:updated.id,installmentPlanId:updated.installmentPlanId});
-            const rows=(await db.expenses.toArray()).filter(row=>row.installmentPlanId===updated.installmentPlanId);
+            await db.ledger.put({...oldMovement,id:oldMovement?.id||uid(),type:'expense',description,amount,date:form.date,status:form.status,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,expenseId:updated.id,installmentPlanId:updatedPlanId});
+            const rows=(await db.expenses.toArray()).filter(row=>row.installmentPlanId===updatedPlanId);
             const total=Math.round(rows.reduce((sum,row)=>sum+Number(row.amount||0),0)*100)/100;
-            await db.installmentPlans.update(updated.installmentPlanId,{totalAmount:total,installmentCount:rows.length,description});
+            await db.installmentPlans.update(updatedPlanId,{totalAmount:total,installmentCount:rows.length,description});
           });
           await refresh();setNotice('Parcela atualizada. O total do parcelamento foi recalculado.');closeMovementModal();return;
         }
