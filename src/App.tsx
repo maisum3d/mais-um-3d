@@ -16,6 +16,14 @@ class MaisUmDB extends Dexie {
       settings:'key',
     });
     this.version(2).stores({ installmentPlans:'id,description,firstDate' });
+    this.version(3).stores({
+      filaments:'id,material,brand', pricedProducts:'id,name,createdAt',
+      productSales:'id,productId,date,status',
+      expenses:'id,date,category,installmentPlanId,provisionUse',
+      operatingProvisions:'id,saleId,kind,status,date,sourceProvisionId,provisionUseId',
+      ledger:'id,type,date,expenseId,linkedSaleId,installmentPlanId',
+      settings:'key', installmentPlans:'id,description,firstDate',
+    });
   }
 }
 const db = new MaisUmDB();
