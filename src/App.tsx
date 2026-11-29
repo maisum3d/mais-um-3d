@@ -487,7 +487,7 @@ const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'sal
       </section>
       <section className="panel">
        <h2>Saldo em caixa</h2>
-       <div className="stats"><Stat label="Despesas pagas com Saldo em caixa" value={brl(profitSharing.cashExpensesAccumulated)}/><Stat label="Saldo disponível" value={brl(cashBalance)}/></div>
+       <div className="stats"><Stat label="Saldo disponível" value={brl(cashBalance)}/></div>
        <p className="muted">O saldo começa em R$ 0,00, aumenta com 1/3 do resultado mensal e diminui quando uma despesa é registrada com a forma de pagamento “Saldo em caixa”.</p>
      </section>
      <section className="panel">
