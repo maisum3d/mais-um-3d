@@ -145,7 +145,7 @@ export function calculatePricing(input: PricingInput): PricingResult {
   const suggestedSalePriceForOrder = suggestedSalePricePerPiece * q;
   const platformPercentCost = suggestedSalePriceForOrder * input.platformPercent;
   const taxCost = suggestedSalePriceForOrder * input.taxPercent;
-  const netProfitForOrder = suggestedSalePriceForOrder - directProductionCost - input.platformFixedFeePerOrder - platformPercentCost - taxCost;
+  const netProfitForOrder = suggestedSalePriceForOrder - maintenanceProvision;
   const totalWaste = filamentBreakdown.reduce((s, f) => s + f.lossGramsForOrder, 0);
   const maintenanceProvisionPerPiece = maintenanceProvision / q;
   const indirectOperatingProvisionPerPiece = 0;
