@@ -59,6 +59,7 @@ export interface PricingResult {
   platformPercentCost: number;
   taxCost: number;
   netProfitForOrder: number;
+  operationalCostForOrder: number;
   netProfitPerPiece: number;
   effectiveProfitMargin: number;
   maintenanceProvisionPerPiece: number;
@@ -145,7 +146,10 @@ export function calculatePricing(input: PricingInput): PricingResult {
   const suggestedSalePriceForOrder = suggestedSalePricePerPiece * q;
   const platformPercentCost = suggestedSalePriceForOrder * input.platformPercent;
   const taxCost = suggestedSalePriceForOrder * input.taxPercent;
-  const netProfitForOrder = suggestedSalePriceForOrder - totalProductionCost - input.platformFixedFeePerOrder - platformPercentCost - taxCost;
+  // A energia influencia o preço sugerido, mas não é um desembolso real da empresa.
+  const operationalProductionCost = (directProductionCost - electricityCost) * (1 + input.indirectCostPercent);
+  const operationalCostForOrder = operationalProductionCost + input.platformFixedFeePerOrder + platformPercentCost + taxCost;
+  const netProfitForOrder = suggestedSalePriceForOrder - operationalCostForOrder;
   const totalWaste = filamentBreakdown.reduce((s, f) => s + f.lossGramsForOrder, 0);
   const maintenanceProvisionPerPiece = maintenanceProvision / q;
   const indirectOperatingProvisionPerPiece = 0;
@@ -167,7 +171,7 @@ export function calculatePricing(input: PricingInput): PricingResult {
     suggestedSalePricePerPiece: roundMoney(suggestedSalePricePerPiece),
     suggestedSalePriceForOrder: roundMoney(suggestedSalePriceForOrder),
     platformPercentCost: roundMoney(platformPercentCost), taxCost: roundMoney(taxCost),
-    netProfitForOrder: roundMoney(netProfitForOrder), netProfitPerPiece: roundMoney(netProfitForOrder / q),
+    netProfitForOrder: roundMoney(netProfitForOrder), operationalCostForOrder: roundMoney(operationalCostForOrder), netProfitPerPiece: roundMoney(netProfitForOrder / q),
     effectiveProfitMargin: Number((suggestedSalePriceForOrder ? netProfitForOrder / suggestedSalePriceForOrder : 0).toFixed(6)),
     maintenanceProvisionPerPiece: roundMoney(maintenanceProvisionPerPiece),
     indirectOperatingProvisionPerPiece: roundMoney(indirectOperatingProvisionPerPiece),
