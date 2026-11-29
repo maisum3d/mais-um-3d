@@ -8,7 +8,7 @@ test('divide receita bruta em três partes iguais antes dos custos da empresa',(
   assert.equal(report.months[0].myShare,33);
   assert.equal(report.months[0].partnerShare,33);
   assert.equal(report.months[0].companyShare,33);
-  assert.equal(report.companyAccumulated,3);
+  assert.equal(report.companyAccumulated,33);
   assert.equal(report.cashBalance,33);
 });
 test('custos previstos acumulam em custos operacionais sem reduzir os terços dos sócios ou da empresa',()=>{
@@ -19,9 +19,9 @@ test('custos previstos acumulam em custos operacionais sem reduzir os terços do
   assert.equal(row.partnerShare,33);
   assert.equal(row.companyShare,33);
   assert.equal(row.operationalCosts,30);
-  assert.equal(report.companyAccumulated,33);
+  assert.equal(report.companyAccumulated,3);
 });
-test('despesas operacionais reduzem somente o terço líquido da empresa',()=>{
+test('despesas operacionais reduzem o patrimônio da empresa sem alterar os terços',()=>{
   const report=calculateProfitSharing([{type:'income',date:'2026-11-01',amount:99},{type:'expense',date:'2026-11-05',amount:30,paymentMode:'Pix'}]);
   const row=report.months[0];
   assert.equal(row.operatingResult,69);
@@ -33,10 +33,10 @@ test('despesas operacionais reduzem somente o terço líquido da empresa',()=>{
   assert.equal(report.companyAccumulated,3);
   assert.equal(report.cashBalance,33);
 });
-test('despesa paga com Saldo em caixa reduz o terço líquido e o caixa',()=>{
+test('despesa paga com Saldo em caixa reduz o patrimônio e o caixa',()=>{
   const report=calculateProfitSharing([{type:'income',date:'2026-11-01',amount:99},{type:'expense',date:'2026-11-05',amount:12,paymentMode:'Saldo em caixa'}]);
   assert.equal(report.months[0].operatingResult,87);
-  assert.equal(report.months[0].companyShare,21);
+  assert.equal(report.months[0].companyShare,33);
   assert.equal(report.months[0].companyExpenses,12);
   assert.equal(report.months[0].cashExpenses,12);
   assert.equal(report.companyAccumulated,21);
