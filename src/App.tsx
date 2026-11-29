@@ -170,7 +170,7 @@ export default function App() {
     const {status:_legacyStatus,...expenseData}=expenseForm;
     const id=existing?.id||uid(),row={...existing,id,...expenseData,amount};
     const oldLedger=ledger.find(x=>x.expenseId===id);
-    const {status:_oldLedgerStatus,...oldLedgerData}=oldLedger||{};
+    const {status:_oldLedgerStatus,...oldLedgerData}=(oldLedger||{}) as Row;
     await db.transaction('rw',db.expenses,db.ledger,async()=>{
       await db.expenses.put(row);
       await db.ledger.put({...oldLedgerData,id:oldLedger?.id||uid(),type:'expense',description:expenseForm.description,date:expenseForm.date,amount,paymentMode:expenseForm.paymentMode,expenseId:id,installmentPlanId:existing?.installmentPlanId});
@@ -218,7 +218,7 @@ export default function App() {
       await db.installmentPlans.put(plan);
       const keep=new Set(nextRows.map(r=>r.id));
       for(const old of oldRows){if(!keep.has(old.id)){await db.expenses.delete(old.id);await db.ledger.where('expenseId').equals(old.id).delete();}}
-      for(const row of nextRows){await db.expenses.put(row);const oldMovement=await db.ledger.where('expenseId').equals(row.id).first();const {status:_legacyStatus,...oldMovementData}=oldMovement||{};await db.ledger.put({...oldMovementData,id:oldMovement?.id||uid(),type:'expense',description:row.description,date:row.date,amount:row.amount,paymentMode:row.paymentMode,expenseId:row.id,installmentPlanId:planId});}
+      for(const row of nextRows){await db.expenses.put(row);const oldMovement=await db.ledger.where('expenseId').equals(row.id).first();const {status:_legacyStatus,...oldMovementData}=(oldMovement||{}) as Row;await db.ledger.put({...oldMovementData,id:oldMovement?.id||uid(),type:'expense',description:row.description,date:row.date,amount:row.amount,paymentMode:row.paymentMode,expenseId:row.id,installmentPlanId:planId});}
     });
     setEditingInstallmentPlanId(null);setInstallmentForm({description:'',totalAmount:'',count:'2',firstDate:today(),category:'Insumo',paymentMode:'Cartão'});await refresh();setNotice(oldPlan?'Parcelamento atualizado.':'Parcelamento criado e parcelas adicionadas às saídas.');
   };
@@ -323,7 +323,7 @@ export default function App() {
           await db.transaction('rw',db.expenses,db.ledger,db.installmentPlans,async()=>{
             await db.expenses.put(updated);
             const oldMovement=await db.ledger.where('expenseId').equals(updated.id).first();
-            const {status:_legacyMovementStatus,...oldMovementData}=oldMovement||{};
+            const {status:_legacyMovementStatus,...oldMovementData}=(oldMovement||{}) as Row;
             await db.ledger.put({...oldMovementData,id:oldMovement?.id||uid(),type:'expense',description,amount,date:form.date,paymentMode:'Cartão de crédito',cardName:form.cardName.trim(),expenseClass:form.expenseClass,expenseId:updated.id,installmentPlanId:updatedPlanId});
             const rows=(await db.expenses.toArray()).filter(row=>row.installmentPlanId===updatedPlanId);
             const total=Math.round(rows.reduce((sum,row)=>sum+Number(row.amount||0),0)*100)/100;
@@ -350,7 +350,7 @@ export default function App() {
           for(const row of nextRows){
             await db.expenses.put(row);
             const oldMovement=await db.ledger.where('expenseId').equals(row.id).first();
-            const {status:_legacyMovementStatus,...oldMovementData}=oldMovement||{};
+            const {status:_legacyMovementStatus,...oldMovementData}=(oldMovement||{}) as Row;
             await db.ledger.put({...oldMovementData,id:oldMovement?.id||uid(),type:'expense',description:row.description,date:row.date,amount:row.amount,paymentMode:row.paymentMode,expenseId:row.id,installmentPlanId:planId,cardName:row.cardName,expenseClass:row.expenseClass});
           }
           if(oldSimple&&!oldSimple.installmentPlanId){await db.expenses.delete(oldSimple.id);await db.ledger.where('expenseId').equals(oldSimple.id).delete();}
@@ -360,10 +360,10 @@ export default function App() {
       if(editingInstallmentPlanId){setNotice('Este parcelamento deve continuar como cartão de crédito.');return}
       const existing=editingExpenseId?await db.expenses.get(editingExpenseId):undefined;
       if(existing?.installmentPlanId){setNotice('Esta parcela precisa continuar vinculada ao parcelamento.');return}
-      const {status:_legacyExpenseStatus,...existingExpenseData}=existing||{};
+      const {status:_legacyExpenseStatus,...existingExpenseData}=(existing||{}) as Row;
       const id=existing?.id||uid(),row={...existingExpenseData,id,description,amount,date:form.date,category:form.category,paymentMode:form.paymentMode,expenseClass:form.expenseClass,notes:form.notes};
       const oldMovement=ledger.find(x=>x.expenseId===id);
-      const {status:_legacyMovementStatus,...oldMovementData}=oldMovement||{};
+      const {status:_legacyMovementStatus,...oldMovementData}=(oldMovement||{}) as Row;
       await db.transaction('rw',db.expenses,db.ledger,async()=>{
         await db.expenses.put(row);
         await db.ledger.put({...oldMovementData,id:oldMovement?.id||uid(),type:'expense',description,date:form.date,amount,paymentMode:form.paymentMode,expenseClass:form.expenseClass,expenseId:id});
