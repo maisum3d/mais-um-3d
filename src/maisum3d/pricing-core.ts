@@ -130,7 +130,7 @@ export function calculatePricing(input: PricingInput): PricingResult {
   const materialCost = filamentBreakdown.reduce((s, f) => s + f.materialCostForOrder, 0);
   const electricityCost = input.averagePowerWatts / 1000 * hours * input.electricityCostPerKwh;
   const machineDepreciation = hours * input.machinePurchaseCost / input.machineUsefulLifeHours;
-  const maintenanceProvision = hours * input.maintenanceReservePerPrintHour;
+  const maintenanceProvision = hours * 0.94;
   const baseLaborCost = (input.jobPreparationMinutes + input.finishingMinutesPerPiece * q) / 60 * input.laborCostPerHour;
   const colorsRequiringManualAssembly = Math.max(0, colorsUsed - input.simultaneousFilamentSlots);
   const extraColorAssemblyCost = colorsRequiringManualAssembly * input.manualAssemblyMinutesPerExtraColor * q / 60 * input.laborCostPerHour;
