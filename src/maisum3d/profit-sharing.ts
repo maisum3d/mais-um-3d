@@ -69,7 +69,7 @@ export function calculateProfitSharing(ledger: ProfitSharingLedgerEntry[]): Prof
     const companyExpensesCents = cents(totals.companyExpenses);
     const companyShareCents = grossCompanyShareCents - companyExpensesCents;
     const resultCents = grossResultCents - companyExpensesCents;
-    operationalCostsAccumulatedCents += cents(totals.operationalCost) - companyExpensesCents;
+    operationalCostsAccumulatedCents = Math.max(0, operationalCostsAccumulatedCents + cents(totals.operationalCost) - companyExpensesCents);
     const cashExpensesCents = cents(totals.cashExpenses);
     myAccumulatedCents += participantShareCents;
     partnerAccumulatedCents += participantShareCents;
