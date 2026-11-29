@@ -11,6 +11,15 @@ test('divide resultado líquido de R$ 99 em três partes de R$ 33',()=>{
   assert.equal(report.companyAccumulated,33);
   assert.equal(report.cashBalance,33);
 });
+test('desconta metade da reserva de manutenção de cada sócio sem reduzir a parte da empresa',()=>{
+  const report=calculateProfitSharing([{type:'income',date:'2026-11-01',amount:99,maintenanceReserve:30}]);
+  const row=report.months[0];
+  assert.equal(row.operatingResult,69);
+  assert.equal(row.myShare,18);
+  assert.equal(row.partnerShare,18);
+  assert.equal(row.companyShare,33);
+  assert.equal(report.companyAccumulated,33);
+});
 test('despesas pagas fora do caixa não reduzem a divisão, mas reduzem o patrimônio da empresa',()=>{
   const report=calculateProfitSharing([{type:'income',date:'2026-11-01',amount:99},{type:'expense',date:'2026-11-05',amount:30,paymentMode:'Pix'}]);
   assert.equal(report.months[0].operatingResult,99);
