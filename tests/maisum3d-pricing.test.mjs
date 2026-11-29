@@ -22,7 +22,7 @@ test('tempo convertido alimenta energia, depreciação e manutenção',()=>{
   const result=calculatePricing(input);
   assert.ok(Math.abs(result.electricityCost-(95/1000*(3+43/60)*1.03))<0.01);
   assert.ok(Math.abs(result.machineDepreciation-(3+43/60)*4738.94/5000)<0.01);
-  assert.ok(Math.abs(result.maintenanceProvision-(3+43/60)*0.5)<0.01);
+  assert.ok(Math.abs(result.maintenanceProvision-(3+43/60)*0.94)<0.01);
 });
 test('impede taxas, impostos e margem que alcancem 100%',()=>{
   const input={...MAISUM3D_DEFAULT_PRICING_SETTINGS,quantity:1,printTime:'1',platformPercent:.4,taxPercent:.3,desiredProfitMargin:.3,filaments:[{color:'Azul',material:'PLA',gramsPerPiece:20,costPerKg:100}]};
@@ -32,11 +32,11 @@ test('impede taxas, impostos e margem que alcancem 100%',()=>{
 test('previsão destina R$ 0,50 por hora de impressão à manutenção e divide pelo lote',()=>{
   const base={...MAISUM3D_DEFAULT_PRICING_SETTINGS,printTime:'3,72',filaments:[{color:'Preto',material:'PLA',gramsPerPiece:20,costPerKg:100}]};
   const onePiece=calculatePricing({...base,quantity:1});
-  assert.equal(MAISUM3D_DEFAULT_PRICING_SETTINGS.maintenanceReservePerPrintHour,0.5);
-  assert.equal(onePiece.maintenanceProvisionPerPiece,1.86);
+  assert.equal(MAISUM3D_DEFAULT_PRICING_SETTINGS.maintenanceReservePerPrintHour,0.94);
+  assert.equal(onePiece.maintenanceProvisionPerPiece,3.4968);
   const twoPieces=calculatePricing({...base,quantity:2});
-  assert.equal(twoPieces.maintenanceProvision,1.86);
-  assert.equal(twoPieces.maintenanceProvisionPerPiece,0.93);
+  assert.equal(twoPieces.maintenanceProvision,3.4968);
+  assert.equal(twoPieces.maintenanceProvisionPerPiece,1.7484);
 });
 
 test('lucro líquido desconta manutenção, mas não desconta custos indiretos como provisão por peça',()=>{
