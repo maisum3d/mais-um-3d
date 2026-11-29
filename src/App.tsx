@@ -108,7 +108,7 @@ export default function App() {
     if(!st||Number(st.value?.maintenanceReservePerPrintHour)!==0.94)await db.settings.put({id:'pricing',key:'pricing',value:nextSettings});
     const normalizedProducts=p.map((product:Row)=>{const quotedQuantity=Math.max(1,Number(product.input?.quantity)||1);const maintenancePerPiece=Number(product.input?.printTime?parsePrintTimeToHours(product.input.printTime)*0.94/quotedQuantity:product.result?.maintenanceProvisionPerPiece??0);const maintenanceProvision=maintenancePerPiece*quotedQuantity;const suggestedTotal=Number(product.result?.suggestedSalePriceForOrder??(Number(product.result?.suggestedSalePricePerPiece||0)*quotedQuantity));const totalProductionCost=Number(product.result?.totalProductionCost??product.result?.directProductionCost??0);const platformFixedFee=Number(product.input?.platformFixedFeePerOrder??product.result?.platformFixedFee??0);const platformPercentCost=suggestedTotal*Number(product.input?.platformPercent||0);const taxCost=suggestedTotal*Number(product.input?.taxPercent||0);const netProfitForOrder=suggestedTotal-totalProductionCost-platformFixedFee-platformPercentCost-taxCost;return {...product,result:{...product.result,maintenanceProvision,maintenanceProvisionPerPiece:maintenancePerPiece,totalOperatingProvisionPerPiece:maintenancePerPiece,platformFixedFee,platformPercentCost,taxCost,netProfitForOrder,netProfitPerPiece:netProfitForOrder/quotedQuantity,effectiveProfitMargin:suggestedTotal?netProfitForOrder/suggestedTotal:0}};});
     if(normalizedProducts.some((row:Row,i:number)=>JSON.stringify(row)!==JSON.stringify(p[i])))await db.pricedProducts.bulkPut(normalizedProducts);
-    const normalizedSales=s.map((sale:Row)=>{const quote=p.find((item:Row)=>item.id===sale.productId);if(!quote)return sale;const quotedQuantity=Math.max(1,Number(quote.input?.quantity)||1);const maintenancePerPiece=Number(quote.input?.printTime?parsePrintTimeToHours(quote.input.printTime)*0.94/quotedQuantity:quote.result?.maintenanceProvisionPerPiece??sale.maintenancePerPiece??0);const productionCostPerPiece=Number(quote.result?.totalProductionCost??quote.result?.directProductionCost??0)/quotedQuantity;const platformRate=Number(quote.input?.platformPercent||0),taxRate=Number(quote.input?.taxPercent||0),fixedFee=Number(quote.input?.platformFixedFeePerOrder??quote.result?.platformFixedFee??0);const total=Number(sale.unitPrice||0)*Number(sale.quantity||0);const netProfitPerPiece=(total-productionCostPerPiece*Number(sale.quantity||0)-total*(platformRate+taxRate)-fixedFee)/Math.max(1,Number(sale.quantity||0));return {...sale,costPerPiece:productionCostPerPiece,netProfitPerPiece,maintenancePerPiece,indirectPerPiece:0};});
+    const normalizedSales=s.map((sale:Row)=>{const quote=p.find((item:Row)=>item.id===sale.productId);if(!quote)return sale;const quotedQuantity=Math.max(1,Number(quote.input?.quantity)||1);const maintenancePerPiece=Number(quote.input?.printTime?parsePrintTimeToHours(quote.input.printTime)*0.94/quotedQuantity:quote.result?.maintenanceProvisionPerPiece??sale.maintenancePerPiece??0);const electricity=Number(quote.result?.electricityCost||0),direct=Number(quote.result?.directProductionCost??quote.result?.totalProductionCost??0),indirectRate=Number(quote.input?.indirectCostPercent||0);const productionCostPerPiece=Math.max(0,(direct-electricity)*(1+indirectRate))/quotedQuantity;const platformRate=Number(quote.input?.platformPercent||0),taxRate=Number(quote.input?.taxPercent||0),fixedFee=Number(quote.input?.platformFixedFeePerOrder??quote.result?.platformFixedFee??0);const total=Number(sale.unitPrice||0)*Number(sale.quantity||0),quantity=Math.max(1,Number(sale.quantity||0));const operationalCostTotal=productionCostPerPiece*quantity+total*(platformRate+taxRate)+fixedFee;const netProfitPerPiece=(total-operationalCostTotal)/quantity;return {...sale,costPerPiece:productionCostPerPiece,operationalCostTotal,netProfitPerPiece,maintenancePerPiece,indirectPerPiece:0};});
     setFilaments(f);setProducts(normalizedProducts);setSales(normalizedSales);setExpenses(cleanExpenses);setProvisions(maintenanceProvisions);setLedger(cleanLedger);setInstallmentPlans(cleanPlans);setSettings(nextSettings);
   };
   useEffect(()=>{(async()=>{await refresh();setReady(true)})().catch(e=>setNotice(String(e)))},[]);
@@ -311,12 +311,13 @@ export default function App() {
           const id=existing?.id||uid(),unit=product.result,unitPrice=num(form.unitPrice),total=unitPrice*quantity;
           const quotedQuantity=Math.max(1,Number(product.input?.quantity)||1);
           const maintenancePerPiece=parsePrintTimeToHours(product.input?.printTime??0)*0.94/quotedQuantity;
-          const productionCostTotal=Number(unit.totalProductionCost??unit.directProductionCost??0);
-          const productionCostPerPiece=productionCostTotal/quotedQuantity;
+          const electricity=Number(unit.electricityCost||0),direct=Number(unit.directProductionCost??unit.totalProductionCost??0),indirectRate=Number(product.input?.indirectCostPercent||0);
+          const productionCostPerPiece=Math.max(0,(direct-electricity)*(1+indirectRate))/quotedQuantity;
           const platformFee=Number(product.input?.platformFixedFeePerOrder??unit.platformFixedFee??0);
           const platformRate=Number(product.input?.platformPercent||0),taxRate=Number(product.input?.taxPercent||0);
-          const saleProfit=(total-productionCostPerPiece*quantity-total*(platformRate+taxRate)-platformFee)/quantity;
-          const sale={id,productId:product.id,productName:product.name,date:form.date,quantity,unitPrice,total,customer:form.customer.trim(),paymentMode:form.paymentMode,status:form.status,notes:form.notes,costPerPiece:productionCostPerPiece,netProfitPerPiece:saleProfit,maintenancePerPiece,indirectPerPiece:0,quoteSnapshot:unit};
+          const operationalCostTotal=productionCostPerPiece*quantity+total*(platformRate+taxRate)+platformFee;
+          const saleProfit=(total-operationalCostTotal)/quantity;
+          const sale={id,productId:product.id,productName:product.name,date:form.date,quantity,unitPrice,total,customer:form.customer.trim(),paymentMode:form.paymentMode,status:form.status,notes:form.notes,costPerPiece:productionCostPerPiece,operationalCostTotal,netProfitPerPiece:saleProfit,maintenancePerPiece,indirectPerPiece:0,quoteSnapshot:unit};
           const oldIncome=ledger.find(x=>x.linkedSaleId===id);
           const income={id:oldIncome?.id||uid(),type:'income',description:'Venda: '+product.name,date:form.date,amount:total,status:form.status,paymentMode:form.paymentMode,customer:form.customer.trim(),linkedSaleId:id};
           await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{
@@ -398,7 +399,7 @@ export default function App() {
   const provisionBalance=provisions.filter(p=>p.kind==='Manutenção'&&p.status==='reserved').reduce((s,p)=>s+Number(p.amount||0),0);
   const netProfit=sales.filter(x=>x.status!=='cancelled').reduce((s,x)=>s+x.netProfitPerPiece*x.quantity,0);
   const profitSharing=useMemo(()=>calculateProfitSharing([
-    ...sales.filter(sale=>sale.status!=='cancelled').map(sale=>({type:'income' as const,date:String(sale.date||''),amount:Number(sale.unitPrice||0)*Number(sale.quantity||0),maintenanceReserve:Number(sale.maintenancePerPiece||0)*Number(sale.quantity||0),status:sale.status})),
+    ...sales.filter(sale=>sale.status!=='cancelled').map(sale=>({type:'income' as const,date:String(sale.date||''),amount:Number(sale.unitPrice||0)*Number(sale.quantity||0),operationalCost:Number(sale.operationalCostTotal??(Number(sale.costPerPiece||0)*Number(sale.quantity||0))),status:sale.status})),
     ...ledger.filter(row=>row.type==='income'&&!row.linkedSaleId).map(row=>({type:'income' as const,date:String(row.date||''),amount:Number(row.amount||0),status:row.status})),
     ...expenses.map(row=>({type:'expense' as const,date:String(row.date||''),amount:Number(row.amount||0),paymentMode:row.paymentMode,status:row.status,provisionUse:Boolean(row.provisionUse)})),
   ]),[sales,ledger,expenses]);
@@ -430,7 +431,7 @@ const patrimony=profitSharing.companyAccumulated;
   },[ledger]);
   const monthlyPatrimonyReport=useMemo(()=>{
      const months=Array.from(new Set([...monthlyReport.map(row=>row.month),...monthlyAllocation.map(row=>row.month)])).sort();
-     return months.map(month=>{const movement=monthlyReport.find(row=>row.month===month)||{income:0,expense:0,balance:0};const allocation=monthlyAllocation.find(row=>row.month===month)||{operatingResult:0,myShare:0,partnerShare:0,companyShare:0,companyAccumulated:0,companyExpenses:0,cashExpenses:0,cashBalance:0};return {month,...movement,...allocation};});
+     return months.map(month=>{const movement=monthlyReport.find(row=>row.month===month)||{income:0,expense:0,balance:0};const allocation=monthlyAllocation.find(row=>row.month===month)||{operatingResult:0,myShare:0,partnerShare:0,companyShare:0,companyAccumulated:0,companyExpenses:0,operationalCosts:0,cashExpenses:0,cashBalance:0};return {month,...movement,...allocation};});
    },[monthlyReport,monthlyAllocation]);
    const currentMonthKey=currentMonth();
    const selectedIncomeGroup=monthlyIncomeGroups.find(group=>group.month===incomeMonth);
@@ -485,8 +486,8 @@ const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'sal
      <section className="stats"><Stat label="Patrimônio acumulado da empresa" value={brl(patrimony)}/><Stat label="Saldo em caixa" value={brl(cashBalance)}/></section>
      <section className="panel">
         <h2>Divisão dos resultados</h2>
-        <p className="muted">Os dois sócios recebem 1/3 da receita bruta cada. A parte da empresa paga os custos operacionais e a reserva de manutenção; por isso, o valor exibido para a empresa já aparece líquido desses custos. A utilização de uma reserva de manutenção já formada não é descontada novamente.</p>
-        <div className="stats"><Stat label="1/3" value={brl(profitSharing.myAccumulated)}/><Stat label="1/3" value={brl(profitSharing.partnerAccumulated)}/><Stat label="1/3 da empresa (após custos)" value={brl(profitSharing.companyShareAccumulated)}/></div>
+        <p className="muted">Os dois sócios recebem 1/3 da receita bruta cada. A empresa recebe 1/3 da receita. Os custos previstos das vendas ficam acumulados em “Custos operacionais”; quando uma despesa é paga, ela reduz esse saldo e o patrimônio da empresa.</p>
+        <div className="stats"><Stat label="1/3" value={brl(profitSharing.myAccumulated)}/><Stat label="1/3" value={brl(profitSharing.partnerAccumulated)}/><Stat label="1/3 da empresa" value={brl(profitSharing.companyShareAccumulated)}/><Stat label="Custos operacionais" value={brl(profitSharing.operationalCostsAccumulated)}/></div>
       </section>
       <section className="panel">
        <h2>Saldo em caixa</h2>
@@ -496,7 +497,7 @@ const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'sal
      <section className="panel">
        <h2>Resumo mensal</h2>
        <div className="table-scroll"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Despesas</th><th>Lucro líquido dividido</th><th>1/3</th><th>1/3</th><th>1/3 empresa</th><th>Patrimônio acumulado</th><th>Saldo em caixa</th></tr></thead>
-        <tbody>{monthlyPatrimonyReport.map(row=><tr key={row.month}><td>{monthLabel(row.month)}</td><td>{brl(row.income)}</td><td>{brl(row.expense)}</td><td>{brl(row.operatingResult)}</td><td>{brl(row.myShare)}</td><td>{brl(row.partnerShare)}</td><td><strong>{brl(row.companyShare)}</strong><div className="muted">Custos operacionais: {brl(row.companyExpenses)}</div></td><td>{brl(row.companyAccumulated)}</td><td>{brl(row.cashBalance)}</td></tr>)}{!monthlyPatrimonyReport.length&&<tr><td colSpan={9}>Nenhuma movimentação registrada.</td></tr>}</tbody></table></div>
+        <tbody>{monthlyPatrimonyReport.map(row=><tr key={row.month}><td>{monthLabel(row.month)}</td><td>{brl(row.income)}</td><td>{brl(row.expense)}</td><td>{brl(row.operatingResult)}</td><td>{brl(row.myShare)}</td><td>{brl(row.partnerShare)}</td><td><strong>{brl(row.companyShare)}</strong><div className="muted">Custos operacionais: {brl(row.operationalCosts)}</div></td><td>{brl(row.companyAccumulated)}</td><td>{brl(row.cashBalance)}</td></tr>)}{!monthlyPatrimonyReport.length&&<tr><td colSpan={9}>Nenhuma movimentação registrada.</td></tr>}</tbody></table></div>
      </section>
      <section className="panel">
        <h2>Movimentações por mês</h2>
