@@ -288,6 +288,7 @@ export default function App() {
           const quotedQuantity=Math.max(1,Number(product.input?.quantity)||1);
           const directCostTotal=Number(unit.directProductionCost??((unit.totalProductionCost??unit.productionCostPerPiece*quotedQuantity)-(unit.indirectOperatingCost||0)));
           const directCostPerPiece=directCostTotal/quotedQuantity;
+          const maintenancePerPiece=parsePrintTimeToHours(product.input?.printTime??0)*0.94/quotedQuantity;
           const platformFee=Number(product.input?.platformFixedFeePerOrder||0);
           const platformRate=Number(product.input?.platformPercent||0),taxRate=Number(product.input?.taxPercent||0);
           const sale={id,productId:product.id,productName:product.name,date:form.date,quantity,unitPrice,total,customer:form.customer.trim(),paymentMode:form.paymentMode,status:form.status,notes:form.notes,costPerPiece:directCostPerPiece,netProfitPerPiece:unitPrice-directCostPerPiece-platformFee/quantity-unitPrice*(platformRate+taxRate),maintenancePerPiece,indirectPerPiece:0,quoteSnapshot:unit};
