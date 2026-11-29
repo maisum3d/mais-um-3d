@@ -48,7 +48,7 @@ const pricingSettingLabels: Record<keyof typeof defaultSettings, string> = {
 };
 const percentageSettingKeys = new Set(['additionalWastePercent','indirectCostPercent','platformPercent','taxPercent','desiredProfitMargin']);
 const expenseCategories = ['Máquina','Outras despesas','Insumo'] as const;
-type Tab = 'dashboard'|'patrimony'|'pricing'|'products'|'sales'|'expenses'|'provisions'|'filaments'|'settings';
+type Tab = 'dashboard'|'patrimony'|'pricing'|'products'|'sales'|'expenses'|'movements'|'provisions'|'filaments'|'settings';
 
 export default function App() {
   const [tab,setTab]=useState<Tab>('dashboard');
@@ -75,9 +75,13 @@ export default function App() {
   const [expenseForm,setExpenseForm]=useState({description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:''});
   const [provisionForm,setProvisionForm]=useState({kind:'Manutenção',amount:'',date:today(),description:'',expenseId:''});
   const [query,setQuery]=useState('');
+  const [movementModalOpen,setMovementModalOpen]=useState(false);
+  const [editingLedgerId,setEditingLedgerId]=useState<string|null>(null);
+  const [movementForm,setMovementForm]=useState({type:'expense',description:'',amount:'',date:today(),category:'Insumo',paymentMode:'Pix',status:'paid',notes:'',productId:'',quantity:'1',customer:'',cardName:'',installmentCount:'2',firstDate:today()});
   const refresh=async()=>{
     const [f,p,s,e,o,l,st,ip]=await Promise.all([db.filaments.toArray(),db.pricedProducts.orderBy('createdAt').reverse().toArray(),db.productSales.toArray(),db.expenses.orderBy('date').reverse().toArray(),db.operatingProvisions.toArray(),db.ledger.toArray(),db.settings.get('pricing'),db.installmentPlans.toArray()]);
-    setFilaments(f);setProducts(p);setSales(s);setExpenses(e);setProvisions(o);setLedger(l);setInstallmentPlans(ip);setSettings({...defaultSettings,...(st?.value||{})});
+    const normalizedSales=s.map((sale:Row)=>{const quote=p.find((item:Row)=>item.id===sale.productId);if(!quote)return sale;const quotedQuantity=Math.max(1,Number(quote.input?.quantity)||1);const directCostTotal=Number(quote.result?.directProductionCost??((quote.result?.totalProductionCost??quote.result?.productionCostPerPiece*quotedQuantity)-(quote.result?.indirectOperatingCost||0)));const directCostPerPiece=directCostTotal/quotedQuantity;const fee=Number(quote.input?.platformFixedFeePerOrder||0)/Math.max(1,Number(sale.quantity)||1);const variableFees=Number(sale.unitPrice||0)*(Number(quote.input?.platformPercent||0)+Number(quote.input?.taxPercent||0));return {...sale,costPerPiece:directCostPerPiece,netProfitPerPiece:Number(sale.unitPrice||0)-directCostPerPiece-fee-variableFees,maintenancePerPiece:Number(quote.result?.maintenanceProvisionPerPiece??sale.maintenancePerPiece??0),indirectPerPiece:0};});
+    setFilaments(f);setProducts(p);setSales(normalizedSales);setExpenses(e);setProvisions(o);setLedger(l);setInstallmentPlans(ip);setSettings({...defaultSettings,...(st?.value||{})});
   };
   useEffect(()=>{(async()=>{await refresh();setReady(true)})().catch(e=>setNotice(String(e)))},[]);
   const saveSettings=async(next:any)=>{await db.settings.put({id:'pricing',key:'pricing',value:next});setSettings(next);};
@@ -205,7 +209,7 @@ export default function App() {
   const provisionBalance=provisions.filter(p=>p.status==='reserved').reduce((s,p)=>s+p.amount,0);
   const netProfit=sales.reduce((s,x)=>s+x.netProfitPerPiece*x.quantity,0);
   const patrimony=totalIncome-totalExpense;
-  const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'patrimony',label:'Patrimônio'},{key:'pricing',label:'Precificar'},{key:'products',label:'Produtos precificados'},{key:'sales',label:'Vendas / Entradas'},{key:'expenses',label:'Saídas'},{key:'provisions',label:'Despesas operacionais'},{key:'filaments',label:'Filamentos'},{key:'settings',label:'Configurações'}];
+  const tabs:{key:Tab;label:string}[]=[{key:'dashboard',label:'Início'},{key:'movements',label:'Movimentações'},{key:'patrimony',label:'Patrimônio'},{key:'pricing',label:'Precificar'},{key:'products',label:'Produtos precificados'},{key:'provisions',label:'Despesas operacionais'},{key:'filaments',label:'Filamentos'},{key:'settings',label:'Configurações'}];
   if(!ready)return <div className="loading">Carregando MaisUm3D…</div>;
   return <div className="app"><aside className="sidebar"><div className="brand"><b>MaisUm<span>3D</span></b><small>GESTÃO DE IMPRESSÃO 3D</small></div><nav>{tabs.map(t=><button key={t.key} className={tab===t.key?'active':''} onClick={()=>setTab(t.key)}>{t.label}</button>)}</nav><footer>Dados salvos neste dispositivo</footer></aside><main><header><div><small>MAISUM3D / GESTÃO</small><h1>{tabs.find(t=>t.key===tab)?.label}</h1></div><button className="secondary" onClick={async()=>{const data={app:'MaisUm3D',schemaVersion:2,exportedAt:new Date().toISOString(),tables:{filaments:await db.filaments.toArray(),pricedProducts:await db.pricedProducts.toArray(),productSales:await db.productSales.toArray(),expenses:await db.expenses.toArray(),installmentPlans:await db.installmentPlans.toArray(),operatingProvisions:await db.operatingProvisions.toArray(),ledger:await db.ledger.toArray(),settings:await db.settings.toArray()}};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='maisum3d-backup.json';a.click();URL.revokeObjectURL(a.href)}}>Exportar JSON</button><label className="secondary upload">Importar JSON<input type="file" accept="application/json" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;try{
   const data=JSON.parse(await file.text());
