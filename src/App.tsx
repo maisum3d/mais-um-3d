@@ -126,6 +126,21 @@ export default function App() {
     }
     if(!preferred&&remaining>0)await db.operatingProvisions.add({id:uid(),saleId,kind:'Manutenção',amount:remaining,status:'reserved',date,description:'Provisão de manutenção da venda '+productName});
   };
+  const startEditSale=(sale:Row)=>{
+    setEditingSaleId(sale.id);setEditingExpenseId(null);setEditingInstallmentPlanId(null);setEditingLedgerId(null);
+    setMovementForm({type:'income',description:'Venda: '+sale.productName,amount:moneyInput(sale.total),unitPrice:moneyInput(sale.unitPrice),date:sale.date,category:'Insumo',paymentMode:sale.paymentMode||'Pix',status:sale.status||'received',notes:sale.notes||'',productId:sale.productId,quantity:String(sale.quantity),customer:sale.customer||'',cardName:'',installmentCount:'1',firstDate:sale.date,expenseClass:'Essencial'});
+    setTab('movements');setMovementModalOpen(true);
+  };
+  const addSale=async()=>{
+    const product=products.find(p=>p.id===saleForm.productId),quantity=Math.floor(num(saleForm.quantity)),unitPrice=num(saleForm.unitPrice);
+    if(!product||quantity<1||unitPrice<=0){setNotice('Selecione o produto e informe quantidade e preço válidos.');return}
+    const existing=editingSaleId?sales.find(x=>x.id===editingSaleId):undefined,id=existing?.id||uid(),total=unitPrice*quantity,unit=product.result;
+    const quoteQty=Math.max(1,Number(product.input?.quantity)||1),directCost=Number(unit.directProductionCost??((unit.totalProductionCost??unit.productionCostPerPiece*quoteQty)-(unit.indirectOperatingCost||0)))/quoteQty;
+    const sale={id,productId:product.id,productName:product.name,date:saleForm.date,quantity,unitPrice,total,customer:saleForm.customer,paymentMode:saleForm.paymentMode,status:saleForm.status,notes:saleForm.notes,costPerPiece:directCost,netProfitPerPiece:unitPrice-directCost-Number(product.input?.platformFixedFeePerOrder||0)/quantity-unitPrice*(Number(product.input?.platformPercent||0)+Number(product.input?.taxPercent||0)),maintenancePerPiece:unit.maintenanceProvisionPerPiece,indirectPerPiece:0,quoteSnapshot:unit};
+    const oldIncome=ledger.find(x=>x.linkedSaleId===id),income={id:oldIncome?.id||uid(),type:'income',description:'Venda: '+product.name,date:saleForm.date,amount:total,status:saleForm.status,paymentMode:saleForm.paymentMode,customer:saleForm.customer,linkedSaleId:id};
+    await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{await db.productSales.put(sale);await db.ledger.put(income);await syncSaleMaintenanceProvision(id,product.name,saleForm.date,Number(unit.maintenanceProvisionPerPiece||0)*quantity)});
+    setEditingSaleId(null);setSaleForm({productId:'',date:today(),quantity:'1',unitPrice:'',paymentMode:'Pix',customer:'',status:'received',notes:''});await refresh();setNotice(existing?'Venda atualizada.':'Venda registrada e provisão de manutenção gerada.');
+  };
   const deleteSale=async(s:Row)=>{
     if(!window.confirm('Excluir esta venda e sua entrada? Utilizações de manutenção já registradas serão preservadas como histórico.'))return;
     await db.transaction('rw',db.productSales,db.ledger,db.operatingProvisions,async()=>{
