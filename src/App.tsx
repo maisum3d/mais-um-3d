@@ -237,7 +237,7 @@ export default function App() {
     if(editingSaleId||editingLedgerId){setNotice('Não é possível transformar uma receita existente em despesa durante a edição. Cancele e registre uma nova movimentação.');return}
     if(form.paymentMode==='Cartão de crédito'){
       if(editingExpenseId){setNotice('Para transformar uma saída simples em parcelamento, exclua a saída e registre-a novamente como cartão de crédito.');return}
-      let schedule;try{schedule=buildInstallmentSchedule(amount,Math.floor(num(form.installmentCount)),form.firstDate)}catch(err){setNotice(err instanceof Error?err.message:'Dados do parcelamento inválidos.');return}
+      let schedule;try{schedule=buildInstallmentSchedule(amount,num(form.installmentCount),form.firstDate)}catch(err){setNotice(err instanceof Error?err.message:'Dados do parcelamento inválidos.');return}
       const oldPlan=editingInstallmentPlanId?installmentPlans.find(p=>p.id===editingInstallmentPlanId):undefined;
       const planId=oldPlan?.id||uid(),oldRows=oldPlan?expenses.filter(e=>e.installmentPlanId===planId):[];
       if(oldPlan&&oldRows.some(e=>e.status==='paid')){setNotice('Este parcelamento possui parcelas pagas. Não é possível alterar o plano completo.');return}
